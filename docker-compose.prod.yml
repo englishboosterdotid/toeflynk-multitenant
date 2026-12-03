@@ -1,0 +1,86 @@
+# Production stack: Postgres + app + nginx TLS terminator.
+#
+#   cp .env.example .env && $EDITOR .env
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Migrations run automatically when the app container starts. See DEPLOY.md for
+# the full runbook (TLS, first-run seeding, backups, rollback).
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-toeflynk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-toeflynk}
+    volumes:
+      - toeflynk_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-toeflynk} -d ${POSTGRES_DB:-toeflynk}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Not published — only reachable on the internal network.
+    networks: [internal]
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-toeflynk}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-toeflynk}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      CERT_HMAC_SECRET: ${CERT_HMAC_SECRET:?set CERT_HMAC_SECRET in .env}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}
+      MIDTRANS_SERVER_KEY: ${MIDTRANS_SERVER_KEY:-}
+      MIDTRANS_CLIENT_KEY: ${MIDTRANS_CLIENT_KEY:-}
+      MIDTRANS_IS_PRODUCTION: ${MIDTRANS_IS_PRODUCTION:-false}
+      XENDIT_SECRET_KEY: ${XENDIT_SECRET_KEY:-}
+      XENDIT_CALLBACK_TOKEN: ${XENDIT_CALLBACK_TOKEN:-}
+      PLATFORM_COMMISSION_BPS: ${PLATFORM_COMMISSION_BPS:-500}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-8}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-Toeflynk <no-reply@toeflynk.id>}
+      MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-toeflynk}
+      R2_PUBLIC_BASE_URL: ${R2_PUBLIC_BASE_URL:-}
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      UPLOAD_DIR: /app/public/uploads
+      TRUST_PROXY: 'true'
+    volumes:
+      # Only needed when R2 is not configured.
+      - toeflynk_uploads:/app/public/uploads
+    networks: [internal]
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+      - certbot_www:/var/www/certbot:ro
+    networks: [internal]
+
+volumes:
+  toeflynk_pgdata:
+  toeflynk_uploads:
+  certbot_www:
+
+networks:
+  internal:
+    driver: bridge

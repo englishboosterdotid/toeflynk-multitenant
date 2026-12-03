@@ -1,0 +1,694 @@
+import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { defaultSiteDocument } from '../../shared/blocks'
+import { VIOLATION_LABEL } from '../../shared/types'
+import { db } from '../db/client'
+import {
+  answers as answersTable,
+  attemptGroups,
+  attemptItems,
+  attempts,
+  attemptViolations,
+  certificates,
+  entitlements,
+  examTemplates,
+  exams,
+  ledger,
+  orders,
+  packages,
+  payouts,
+  questionBank,
+  siteDocuments,
+  siteRevisions,
+  tenantMembers,
+  tenants,
+  users,
+} from '../db/schema'
+import { newId } from '../lib/ids'
+import { putObject, buildKey, validateUpload } from '../lib/storage'
+import { requireTenantAdmin } from '../middleware/auth'
+import type { AppEnv } from '../middleware/auth'
+import { recordPayout } from '../services/ledger'
+import { finalizeAttempt } from './student'
+
+export const resellerRoutes = new Hono<AppEnv>()
+resellerRoutes.use('*', requireTenantAdmin)
+
+const tenantOf = (c: any) => c.get('tenant')!
+
+resellerRoutes.get('/overview', async (c) => {
+  const tenant = tenantOf(c)
+  const monthStart = new Date()
+  monthStart.setDate(1)
+  monthStart.setHours(0, 0, 0, 0)
+
+  const [studentCount] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(tenantMembers)
+    .where(and(eq(tenantMembers.tenantId, tenant.id), eq(tenantMembers.role, 'student')))
+
+  const [attemptCount] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(attempts)
+    .where(eq(attempts.tenantId, tenant.id))
+
+  const [flaggedCount] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(attempts)
+    .where(and(eq(attempts.tenantId, tenant.id), eq(attempts.flagged, true)))
+
+  const [revenue] = await db
+    .select({ total: sql<number>`coalesce(sum(${orders.amountIdr}),0)::int` })
+    .from(orders)
+    .where(and(eq(orders.tenantId, tenant.id), inArray(orders.status, ['paid', 'fulfilled'])))
+
+  const [monthRevenue] = await db
+    .select({ total: sql<number>`coalesce(sum(${orders.amountIdr}),0)::int` })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.tenantId, tenant.id),
+        inArray(orders.status, ['paid', 'fulfilled']),
+        gte(orders.createdAt, monthStart),
+      ),
+    )
+
+  const recentOrders = await db
+    .select({ order: orders, pkg: packages, user: users })
+    .from(orders)
+    .innerJoin(packages, eq(packages.id, orders.packageId))
+    .innerJoin(users, eq(users.id, orders.userId))
+    .where(eq(orders.tenantId, tenant.id))
+    .orderBy(desc(orders.createdAt))
+    .limit(6)
+
+  const recentAttempts = await db
+    .select({ attempt: attempts, exam: exams, user: users })
+    .from(attempts)
+    .innerJoin(exams, eq(exams.id, attempts.examId))
+    .innerJoin(users, eq(users.id, attempts.userId))
+    .where(eq(attempts.tenantId, tenant.id))
+    .orderBy(desc(attempts.startedAt))
+    .limit(6)
+
+  const trend = await db
+    .select({
+      day: sql<string>`to_char(${orders.createdAt}, 'YYYY-MM-DD')`,
+      total: sql<number>`coalesce(sum(${orders.amountIdr}),0)::int`,
+    })
+    .from(orders)
+    .where(and(eq(orders.tenantId, tenant.id), inArray(orders.status, ['paid', 'fulfilled'])))
+    .groupBy(sql`1`)
+    .orderBy(sql`1`)
+
+  return c.json({
+    stats: {
+      students: studentCount?.n ?? 0,
+      attempts: attemptCount?.n ?? 0,
+      flagged: flaggedCount?.n ?? 0,
+      revenueIdr: revenue?.total ?? 0,
+      monthRevenueIdr: monthRevenue?.total ?? 0,
+      balanceIdr: tenant.balanceIdr,
+    },
+    recentOrders: recentOrders.map(({ order, pkg, user }) => ({
+      id: order.id,
+      invoiceNo: order.invoiceNo,
+      student: user.name,
+      packageName: pkg.name,
+      amountIdr: order.amountIdr,
+      status: order.status,
+      createdAt: order.createdAt,
+    })),
+    recentAttempts: recentAttempts.map(({ attempt, exam, user }) => ({
+      id: attempt.id,
+      student: user.name,
+      examTitle: exam.title,
+      status: attempt.status,
+      totalScore: attempt.totalScore,
+      band: attempt.band,
+      flagged: attempt.flagged,
+      startedAt: attempt.startedAt,
+    })),
+    trend: trend.slice(-14),
+  })
+})
+
+/* ------------------------------ siswa ------------------------------ */
+
+resellerRoutes.get('/students', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select({ user: users, joinedAt: tenantMembers.createdAt })
+    .from(tenantMembers)
+    .innerJoin(users, eq(users.id, tenantMembers.userId))
+    .where(and(eq(tenantMembers.tenantId, tenant.id), eq(tenantMembers.role, 'student')))
+    .orderBy(desc(tenantMembers.createdAt))
+
+  const attemptRows = await db
+    .select({
+      userId: attempts.userId,
+      n: sql<number>`count(*)::int`,
+      last: sql<string>`max(${attempts.startedAt})`,
+    })
+    .from(attempts)
+    .where(eq(attempts.tenantId, tenant.id))
+    .groupBy(attempts.userId)
+  const map = new Map(attemptRows.map((r) => [r.userId, r]))
+
+  return c.json({
+    students: rows.map(({ user, joinedAt }) => ({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      status: user.status,
+      joinedAt,
+      attempts: map.get(user.id)?.n ?? 0,
+      lastAttemptAt: map.get(user.id)?.last ?? null,
+    })),
+  })
+})
+
+/* ------------------------------ paket ------------------------------ */
+
+resellerRoutes.get('/packages', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select({ pkg: packages, exam: exams })
+    .from(packages)
+    .innerJoin(exams, eq(exams.id, packages.examId))
+    .where(eq(packages.tenantId, tenant.id))
+    .orderBy(asc(packages.sort), desc(packages.createdAt))
+  return c.json({
+    packages: rows.map(({ pkg, exam }) => ({ ...pkg, examTitle: exam.title })),
+  })
+})
+
+const packageSchema = z.object({
+  name: z.string().min(2).max(80),
+  examId: z.string().min(3),
+  description: z.string().max(500).optional(),
+  priceIdr: z.number().int().min(0).max(100_000_000),
+  durationDays: z.number().int().min(1).max(3650),
+  attemptLimit: z.number().int().min(1).max(100),
+  features: z.array(z.string().max(120)).max(12).default([]),
+  isActive: z.boolean().default(true),
+  sort: z.number().int().default(0),
+})
+
+resellerRoutes.post('/packages', async (c) => {
+  const tenant = tenantOf(c)
+  const body = packageSchema.parse(await c.req.json())
+  const [exam] = await db
+    .select()
+    .from(exams)
+    .where(and(eq(exams.id, body.examId), eq(exams.tenantId, tenant.id)))
+    .limit(1)
+  if (!exam) return c.json({ error: 'Ujian tidak ditemukan' }, 404)
+
+  const [created] = await db
+    .insert(packages)
+    .values({
+      id: newId('pkg'),
+      tenantId: tenant.id,
+      examId: exam.id,
+      examType: exam.examType,
+      name: body.name,
+      description: body.description,
+      priceIdr: body.priceIdr,
+      durationDays: body.durationDays,
+      attemptLimit: body.attemptLimit,
+      featuresJson: body.features,
+      isActive: body.isActive,
+      sort: body.sort,
+    })
+    .returning()
+  return c.json({ package: created }, 201)
+})
+
+resellerRoutes.patch('/packages/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const body = packageSchema.partial().parse(await c.req.json())
+  const patch: Record<string, any> = {}
+  if (body.name !== undefined) patch.name = body.name
+  if (body.description !== undefined) patch.description = body.description
+  if (body.priceIdr !== undefined) patch.priceIdr = body.priceIdr
+  if (body.durationDays !== undefined) patch.durationDays = body.durationDays
+  if (body.attemptLimit !== undefined) patch.attemptLimit = body.attemptLimit
+  if (body.features !== undefined) patch.featuresJson = body.features
+  if (body.isActive !== undefined) patch.isActive = body.isActive
+  if (body.sort !== undefined) patch.sort = body.sort
+  if (body.examId !== undefined) {
+    const [exam] = await db
+      .select()
+      .from(exams)
+      .where(and(eq(exams.id, body.examId), eq(exams.tenantId, tenant.id)))
+      .limit(1)
+    if (!exam) return c.json({ error: 'Ujian tidak ditemukan' }, 404)
+    patch.examId = exam.id
+    patch.examType = exam.examType
+  }
+  const [updated] = await db
+    .update(packages)
+    .set(patch)
+    .where(and(eq(packages.id, c.req.param('id')), eq(packages.tenantId, tenant.id)))
+    .returning()
+  if (!updated) return c.json({ error: 'Paket tidak ditemukan' }, 404)
+  return c.json({ package: updated })
+})
+
+resellerRoutes.delete('/packages/:id', async (c) => {
+  const tenant = tenantOf(c)
+  await db
+    .update(packages)
+    .set({ isActive: false })
+    .where(and(eq(packages.id, c.req.param('id')), eq(packages.tenantId, tenant.id)))
+  return c.json({ ok: true })
+})
+
+/* --------------------------- ujian (offering) --------------------------- */
+
+resellerRoutes.get('/templates', async (c) => {
+  const rows = await db
+    .select()
+    .from(examTemplates)
+    .where(eq(examTemplates.status, 'active'))
+    .orderBy(asc(examTemplates.examType), desc(examTemplates.version))
+  return c.json({ templates: rows })
+})
+
+resellerRoutes.get('/exams', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select({ exam: exams, template: examTemplates })
+    .from(exams)
+    .innerJoin(examTemplates, eq(examTemplates.id, exams.templateVersionId))
+    .where(eq(exams.tenantId, tenant.id))
+    .orderBy(desc(exams.createdAt))
+  return c.json({
+    exams: rows.map(({ exam, template }) => ({ ...exam, templateName: template.name, templateVersion: template.version })),
+  })
+})
+
+resellerRoutes.post('/exams', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z
+    .object({ templateVersionId: z.string().min(3), title: z.string().min(2).max(120), description: z.string().max(500).optional() })
+    .parse(await c.req.json())
+
+  const [template] = await db
+    .select()
+    .from(examTemplates)
+    .where(and(eq(examTemplates.id, body.templateVersionId), eq(examTemplates.status, 'active')))
+    .limit(1)
+  if (!template) return c.json({ error: 'Template tidak aktif atau tidak ditemukan' }, 404)
+
+  const [created] = await db
+    .insert(exams)
+    .values({
+      id: newId('exm'),
+      tenantId: tenant.id,
+      templateVersionId: template.id,
+      examType: template.examType,
+      title: body.title,
+      description: body.description,
+      isActive: true,
+    })
+    .returning()
+  return c.json({ exam: created }, 201)
+})
+
+resellerRoutes.patch('/exams/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z
+    .object({ title: z.string().min(2).max(120).optional(), description: z.string().max(500).optional(), isActive: z.boolean().optional() })
+    .parse(await c.req.json())
+  const [updated] = await db
+    .update(exams)
+    .set(body)
+    .where(and(eq(exams.id, c.req.param('id')), eq(exams.tenantId, tenant.id)))
+    .returning()
+  if (!updated) return c.json({ error: 'Ujian tidak ditemukan' }, 404)
+  return c.json({ exam: updated })
+})
+
+/* ------------------------------ order ------------------------------ */
+
+resellerRoutes.get('/orders', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select({ order: orders, pkg: packages, user: users })
+    .from(orders)
+    .innerJoin(packages, eq(packages.id, orders.packageId))
+    .innerJoin(users, eq(users.id, orders.userId))
+    .where(eq(orders.tenantId, tenant.id))
+    .orderBy(desc(orders.createdAt))
+    .limit(200)
+  return c.json({
+    orders: rows.map(({ order, pkg, user }) => ({
+      ...order,
+      packageName: pkg.name,
+      studentName: user.name,
+      studentEmail: user.email,
+    })),
+  })
+})
+
+resellerRoutes.get('/ledger', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select()
+    .from(ledger)
+    .where(eq(ledger.tenantId, tenant.id))
+    .orderBy(desc(ledger.createdAt))
+    .limit(200)
+  return c.json({ ledger: rows, balanceIdr: tenant.balanceIdr })
+})
+
+resellerRoutes.get('/payouts', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select()
+    .from(payouts)
+    .where(eq(payouts.tenantId, tenant.id))
+    .orderBy(desc(payouts.createdAt))
+  return c.json({ payouts: rows, balanceIdr: tenant.balanceIdr })
+})
+
+resellerRoutes.post('/payouts', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const body = z
+    .object({
+      amountIdr: z.number().int().min(50_000),
+      bank: z.string().min(2).max(40),
+      number: z.string().min(4).max(40),
+      holder: z.string().min(2).max(80),
+    })
+    .parse(await c.req.json())
+
+  if (body.amountIdr > tenant.balanceIdr) return c.json({ error: 'Saldo tidak mencukupi' }, 400)
+
+  const [created] = await db
+    .insert(payouts)
+    .values({
+      id: newId('pay'),
+      tenantId: tenant.id,
+      amountIdr: body.amountIdr,
+      method: 'bank_transfer',
+      accountJson: { bank: body.bank, number: body.number, holder: body.holder },
+      status: 'pending',
+      requestedBy: user.id,
+    })
+    .returning()
+  return c.json({ payout: created }, 201)
+})
+
+/* ----------------------------- attempt ----------------------------- */
+
+resellerRoutes.get('/attempts', async (c) => {
+  const tenant = tenantOf(c)
+  const flaggedOnly = c.req.query('flagged') === '1'
+  const rows = await db
+    .select({ attempt: attempts, exam: exams, user: users })
+    .from(attempts)
+    .innerJoin(exams, eq(exams.id, attempts.examId))
+    .innerJoin(users, eq(users.id, attempts.userId))
+    .where(
+      flaggedOnly
+        ? and(eq(attempts.tenantId, tenant.id), eq(attempts.flagged, true))
+        : eq(attempts.tenantId, tenant.id),
+    )
+    .orderBy(desc(attempts.startedAt))
+    .limit(200)
+  return c.json({
+    attempts: rows.map(({ attempt, exam, user }) => ({
+      id: attempt.id,
+      student: user.name,
+      email: user.email,
+      examTitle: exam.title,
+      status: attempt.status,
+      totalScore: attempt.totalScore,
+      band: attempt.band,
+      flagged: attempt.flagged,
+      integrityScore: attempt.integrityScore,
+      startedAt: attempt.startedAt,
+      submittedAt: attempt.submittedAt,
+    })),
+  })
+})
+
+resellerRoutes.get('/attempts/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const [row] = await db
+    .select({ attempt: attempts, exam: exams, user: users })
+    .from(attempts)
+    .innerJoin(exams, eq(exams.id, attempts.examId))
+    .innerJoin(users, eq(users.id, attempts.userId))
+    .where(and(eq(attempts.id, c.req.param('id')), eq(attempts.tenantId, tenant.id)))
+    .limit(1)
+  if (!row) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+
+  const violations = await db
+    .select()
+    .from(attemptViolations)
+    .where(eq(attemptViolations.attemptId, row.attempt.id))
+    .orderBy(asc(attemptViolations.at))
+
+  const items = await db
+    .select({ item: attemptItems, answer: answersTable, question: questionBank })
+    .from(attemptItems)
+    .leftJoin(answersTable, eq(answersTable.attemptItemId, attemptItems.id))
+    .innerJoin(questionBank, eq(questionBank.id, attemptItems.questionId))
+    .where(eq(attemptItems.attemptId, row.attempt.id))
+    .orderBy(asc(attemptItems.position))
+
+  return c.json({
+    attempt: { ...row.attempt, studentName: row.user.name, studentEmail: row.user.email, examTitle: row.exam.title },
+    violations: violations.map((v) => ({
+      ...v,
+      label: VIOLATION_LABEL[v.type as keyof typeof VIOLATION_LABEL]?.id ?? v.type,
+    })),
+    items: items.map(({ item, answer, question }) => ({
+      id: item.id,
+      position: item.position,
+      stem: question.stem,
+      type: question.type,
+      correct: question.correctJson,
+      response: answer?.responseJson ?? null,
+      isCorrect: answer?.isCorrect ?? null,
+      scoreRaw: answer?.scoreRaw ?? null,
+      points: item.pointsSnapshot,
+      explanation: question.explanation,
+    })),
+  })
+})
+
+resellerRoutes.post('/attempts/:id/invalidate', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z.object({ reason: z.string().min(3).max(300) }).parse(await c.req.json())
+  const [updated] = await db
+    .update(attempts)
+    .set({
+      status: 'invalidated',
+      flagged: true,
+      flagReasons: sql`${attempts.flagReasons} || ${JSON.stringify([`invalidated: ${body.reason}`])}::jsonb`,
+    })
+    .where(and(eq(attempts.id, c.req.param('id')), eq(attempts.tenantId, tenant.id)))
+    .returning()
+  if (!updated) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+  return c.json({ ok: true })
+})
+
+resellerRoutes.post('/attempts/:id/grade', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const body = z
+    .object({ scores: z.array(z.object({ itemId: z.string(), band: z.number().min(0).max(9) })).min(1) })
+    .parse(await c.req.json())
+
+  const [attempt] = await db
+    .select()
+    .from(attempts)
+    .where(and(eq(attempts.id, c.req.param('id')), eq(attempts.tenantId, tenant.id)))
+    .limit(1)
+  if (!attempt) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+
+  for (const row of body.scores) {
+    await db
+      .update(answersTable)
+      .set({
+        scoreRaw: Math.round(row.band * 10),
+        gradedBy: user.id,
+        gradedAt: new Date(),
+      })
+      .where(and(eq(answersTable.attemptItemId, row.itemId), eq(answersTable.attemptId, attempt.id)))
+  }
+
+  const result = await finalizeAttempt(attempt.id, { force: true })
+  return c.json({ ok: true, result })
+})
+
+resellerRoutes.get('/certificates', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select()
+    .from(certificates)
+    .where(eq(certificates.tenantId, tenant.id))
+    .orderBy(desc(certificates.issuedAt))
+    .limit(200)
+  return c.json({ certificates: rows })
+})
+
+resellerRoutes.post('/certificates/:id/revoke', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z.object({ reason: z.string().min(3).max(300) }).parse(await c.req.json())
+  const [updated] = await db
+    .update(certificates)
+    .set({ status: 'revoked', revokedAt: new Date(), revokedReason: body.reason })
+    .where(and(eq(certificates.id, c.req.param('id')), eq(certificates.tenantId, tenant.id)))
+    .returning()
+  if (!updated) return c.json({ error: 'Sertifikat tidak ditemukan' }, 404)
+  return c.json({ certificate: updated })
+})
+
+/* --------------------------- website builder --------------------------- */
+
+resellerRoutes.get('/site', async (c) => {
+  const tenant = tenantOf(c)
+  const [doc] = await db
+    .select()
+    .from(siteDocuments)
+    .where(eq(siteDocuments.tenantId, tenant.id))
+    .limit(1)
+
+  return c.json({
+    draft: doc?.draftJson ?? defaultSiteDocument(tenant.name),
+    published: doc?.publishedJson ?? null,
+    version: doc?.version ?? 1,
+    publishedAt: doc?.publishedAt ?? null,
+  })
+})
+
+resellerRoutes.put('/site/draft', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const body = z.object({ site: z.any() }).parse(await c.req.json())
+  const site = body.site
+  if (!site || !Array.isArray(site.blocks)) return c.json({ error: 'Struktur halaman tidak valid' }, 422)
+
+  const [existing] = await db
+    .select()
+    .from(siteDocuments)
+    .where(eq(siteDocuments.tenantId, tenant.id))
+    .limit(1)
+
+  if (existing) {
+    await db
+      .update(siteDocuments)
+      .set({ draftJson: site, updatedAt: new Date(), updatedBy: user.id })
+      .where(eq(siteDocuments.id, existing.id))
+  } else {
+    await db.insert(siteDocuments).values({
+      id: newId('doc'),
+      tenantId: tenant.id,
+      draftJson: site,
+      version: 1,
+      updatedBy: user.id,
+    })
+  }
+  return c.json({ ok: true, savedAt: new Date().toISOString() })
+})
+
+resellerRoutes.post('/site/publish', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const [doc] = await db
+    .select()
+    .from(siteDocuments)
+    .where(eq(siteDocuments.tenantId, tenant.id))
+    .limit(1)
+  if (!doc?.draftJson) return c.json({ error: 'Belum ada draft untuk dipublikasikan' }, 400)
+
+  const version = (doc.version ?? 1) + 1
+  await db.transaction(async (tx) => {
+    await tx
+      .update(siteDocuments)
+      .set({
+        publishedJson: doc.draftJson,
+        version,
+        publishedAt: new Date(),
+        updatedAt: new Date(),
+        updatedBy: user.id,
+      })
+      .where(eq(siteDocuments.id, doc.id))
+    await tx.insert(siteRevisions).values({
+      id: newId('rev'),
+      tenantId: tenant.id,
+      json: doc.draftJson,
+      createdBy: user.id,
+    })
+  })
+  return c.json({ ok: true, version })
+})
+
+/* ------------------------------ upload ------------------------------ */
+
+resellerRoutes.post('/uploads', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const body = await c.req.parseBody()
+  const file = body.file
+  if (!(file instanceof File)) return c.json({ error: 'File tidak ditemukan' }, 400)
+  const invalid = validateUpload(file.type, file.size)
+  if (invalid) return c.json({ error: invalid }, 422)
+
+  const key = buildKey(tenant.id, file.type, file.name)
+  const stored = await putObject({
+    key,
+    body: await file.arrayBuffer(),
+    mime: file.type,
+    size: file.size,
+  })
+  const { uploads } = await import('../db/schema')
+  await db.insert(uploads).values({
+    id: newId('upl'),
+    tenantId: tenant.id,
+    provider: stored.provider,
+    bucket: stored.bucket,
+    key: stored.key,
+    url: stored.url,
+    mime: stored.mime,
+    size: stored.size,
+    uploadedBy: user.id,
+  })
+  return c.json({ url: stored.url, key: stored.key, provider: stored.provider }, 201)
+})
+
+/* ------------------------------ settings ------------------------------ */
+
+resellerRoutes.patch('/settings', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z
+    .object({
+      name: z.string().min(2).max(80).optional(),
+      description: z.string().max(500).optional(),
+      logoUrl: z.string().max(500).optional(),
+      defaultLocale: z.enum(['id', 'en']).optional(),
+      brand: z.record(z.any()).optional(),
+      contact: z.record(z.any()).optional(),
+    })
+    .parse(await c.req.json())
+
+  const patch: Record<string, any> = {}
+  if (body.name !== undefined) patch.name = body.name
+  if (body.description !== undefined) patch.description = body.description
+  if (body.logoUrl !== undefined) patch.logoUrl = body.logoUrl
+  if (body.defaultLocale !== undefined) patch.defaultLocale = body.defaultLocale
+  if (body.brand !== undefined) patch.brandJson = body.brand
+  if (body.contact !== undefined) patch.contactJson = body.contact
+
+  const [updated] = await db.update(tenants).set(patch).where(eq(tenants.id, tenant.id)).returning()
+  return c.json({ tenant: updated })
+})

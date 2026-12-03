@@ -1,0 +1,13 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+tmp
+public/uploads
+.workbuddy-ai
+*.log
+README.md
+DEPLOY.md

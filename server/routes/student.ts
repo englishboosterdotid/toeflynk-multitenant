@@ -1,0 +1,998 @@
+import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { config } from '../config'
+import { db } from '../db/client'
+import {
+  answers as answersTable,
+  attemptGroups,
+  attemptItems,
+  attempts,
+  attemptViolations,
+  certificates,
+  entitlements,
+  examTemplates,
+  exams,
+  orders,
+  packages,
+  questionBank,
+  scoreBands,
+  scoringProfiles,
+  templateSections,
+  tenants,
+} from '../db/schema'
+import { hmac, sha256 } from '../lib/crypto'
+import { newId } from '../lib/ids'
+import type { AppEnv } from '../middleware/auth'
+import { requireTenantMember } from '../middleware/auth'
+import { rateLimit } from '../middleware/rate-limit'
+import { clientIp } from '../lib/session'
+import { issueCertificate } from '../services/certificate'
+import { CORE_METHODS, createCharge, getProvider, fulfillOrder, type CoreMethod } from '../services/payment'
+import { reconcileOrder } from '../services/reconcile'
+import { qrDataUrl, verifyUrl } from '../services/qr'
+import { buildAttempt } from '../services/randomizer'
+import { formatScore, scoreAttempt, type ScoringBand } from '../services/scoring'
+import { levelFor } from '../services/conversion'
+import { VIOLATION_LABEL, isMajorViolation } from '../../shared/types'
+
+export const studentRoutes = new Hono<AppEnv>()
+
+studentRoutes.use('*', requireTenantMember)
+
+// Checkout is the money surface — a tight per-IP budget stops card-testing and
+// invoice spam. Starting an attempt and submitting are also guarded so a script
+// can't burn through a tenant's question bank or hammer the grader. Reads are
+// excluded: a student refreshing their order list must not spend the write budget.
+studentRoutes.use('/orders', rateLimit({ kind: 'PAYMENT', scope: 'student:orders', methods: ['POST'] }))
+// Rekonsiliasi memanggil Midtrans, jadi ia memakai anggaran pembayaran yang sama
+// agar tidak bisa dipakai sebagai alat membombardir API mereka.
+studentRoutes.use('/orders/:id/reconcile', rateLimit({ kind: 'PAYMENT', scope: 'student:reconcile', methods: ['POST'] }))
+studentRoutes.use('/attempts', rateLimit({ kind: 'STRICT', scope: 'student:attempts', methods: ['POST'] }))
+studentRoutes.use('/attempts/:id/submit', rateLimit({ kind: 'STRICT', scope: 'student:submit', methods: ['POST'] }))
+// Review is a read the student owns — the budget is there to bound load, not to
+// hide anything, so it gets the general allowance rather than the strict one.
+studentRoutes.use('/results/:id/review', rateLimit({ kind: 'DEFAULT', scope: 'student:review' }))
+
+const GRACE_MS = 30_000
+
+studentRoutes.get('/catalog', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+
+  const rows = await db
+    .select({ pkg: packages, exam: exams })
+    .from(packages)
+    .innerJoin(exams, eq(exams.id, packages.examId))
+    .where(and(eq(packages.tenantId, tenant.id), eq(packages.isActive, true)))
+    .orderBy(asc(packages.sort), asc(packages.priceIdr))
+
+  const ents = await db
+    .select()
+    .from(entitlements)
+    .where(and(eq(entitlements.userId, user.id), eq(entitlements.tenantId, tenant.id)))
+    .orderBy(desc(entitlements.createdAt))
+
+  return c.json({
+    packages: rows.map(({ pkg, exam }) => ({
+      id: pkg.id,
+      name: pkg.name,
+      examId: pkg.examId,
+      examType: pkg.examType,
+      examTitle: exam.title,
+      description: pkg.description,
+      priceIdr: pkg.priceIdr,
+      durationDays: pkg.durationDays,
+      attemptLimit: pkg.attemptLimit,
+      features: pkg.featuresJson,
+    })),
+    entitlements: ents.map((e) => ({
+      id: e.id,
+      examId: e.examId,
+      examType: e.examType,
+      attemptsTotal: e.attemptsTotal,
+      attemptsUsed: e.attemptsUsed,
+      expiresAt: e.expiresAt,
+      status: e.status,
+    })),
+  })
+})
+
+studentRoutes.get('/attempts', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const rows = await db
+    .select({ attempt: attempts, exam: exams })
+    .from(attempts)
+    .innerJoin(exams, eq(exams.id, attempts.examId))
+    .where(and(eq(attempts.userId, user.id), eq(attempts.tenantId, tenant.id)))
+    .orderBy(desc(attempts.startedAt))
+    .limit(50)
+
+  return c.json({
+    attempts: rows.map(({ attempt, exam }) => ({
+      id: attempt.id,
+      examTitle: exam.title,
+      examType: exam.examType,
+      status: attempt.status,
+      startedAt: attempt.startedAt,
+      submittedAt: attempt.submittedAt,
+      totalScore: attempt.totalScore,
+      band: attempt.band,
+      flagged: attempt.flagged,
+      integrityScore: attempt.integrityScore,
+    })),
+  })
+})
+
+studentRoutes.post('/attempts', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const body = z
+    .object({ examId: z.string().min(3), deviceFingerprint: z.string().max(120).optional() })
+    .parse(await c.req.json())
+
+  const [exam] = await db
+    .select()
+    .from(exams)
+    .where(and(eq(exams.id, body.examId), eq(exams.tenantId, tenant.id), eq(exams.isActive, true)))
+    .limit(1)
+  if (!exam) return c.json({ error: 'Ujian tidak tersedia' }, 404)
+
+  const running = await db
+    .select()
+    .from(attempts)
+    .where(
+      and(
+        eq(attempts.userId, user.id),
+        eq(attempts.examId, exam.id),
+        eq(attempts.status, 'in_progress'),
+      ),
+    )
+    .limit(1)
+  if (running[0]) return c.json(await attemptPayload(running[0], true))
+
+  const now = new Date()
+  const activeEntitlements = await db
+    .select()
+    .from(entitlements)
+    .where(
+      and(
+        eq(entitlements.userId, user.id),
+        eq(entitlements.examId, exam.id),
+        eq(entitlements.status, 'active'),
+      ),
+    )
+    .orderBy(asc(entitlements.expiresAt))
+
+  if (!activeEntitlements.length) return c.json({ error: 'Anda belum memiliki paket aktif untuk ujian ini' }, 403)
+
+  const usable = activeEntitlements.find(
+    (row) => row.expiresAt.getTime() >= now.getTime() && row.attemptsUsed < row.attemptsTotal,
+  )
+
+  if (!usable) {
+    const expired = activeEntitlements.every((row) => row.expiresAt.getTime() < now.getTime())
+    if (expired) {
+      await db
+        .update(entitlements)
+        .set({ status: 'expired' })
+        .where(inArray(entitlements.id, activeEntitlements.map((row) => row.id)))
+      return c.json({ error: 'Masa berlaku paket sudah habis' }, 403)
+    }
+    return c.json({ error: 'Kuota percobaan paket sudah habis' }, 403)
+  }
+
+  const ent = usable
+
+  const attemptId = newId('att')
+  const seed = sha256(`${attemptId}:${config.sessionSecret}`)
+  const served = await buildAttempt({
+    templateId: exam.templateVersionId,
+    seed,
+    userId: user.id,
+    examType: exam.examType,
+  })
+
+  const deadline = new Date(now.getTime() + served.durationMin * 60_000)
+
+  await db.transaction(async (tx) => {
+    await tx.insert(attempts).values({
+      id: attemptId,
+      tenantId: tenant.id,
+      userId: user.id,
+      examId: exam.id,
+      templateVersionId: exam.templateVersionId,
+      entitlementId: ent.id,
+      status: 'in_progress',
+      attemptToken: hmac(config.sessionSecret, `${attemptId}:${user.id}`).slice(0, 40),
+      randomSeed: seed,
+      blueprintJson: served.blueprint,
+      startedAt: now,
+      deadlineAt: deadline,
+      lastSeenAt: now,
+      ip: clientIp(c),
+      userAgent: c.req.header('user-agent') ?? null,
+      deviceFingerprint: body.deviceFingerprint ?? null,
+    })
+
+    if (served.groups.length) {
+      await tx.insert(attemptGroups).values(
+        served.groups.map((g) => ({
+          id: g.id,
+          attemptId,
+          templatePartId: g.templatePartId,
+          groupId: g.groupId,
+          position: g.position,
+          title: g.title,
+          body: g.body,
+          audioUrl: g.audioUrl,
+          imageUrl: g.imageUrl,
+        })),
+      )
+    }
+
+    await tx.insert(attemptItems).values(
+      served.items.map((i) => ({
+        id: i.id,
+        attemptId,
+        templatePartId: i.templatePartId,
+        groupId: i.groupId,
+        questionId: i.questionId,
+        position: i.position,
+        groupPosition: i.groupPosition,
+        optionOrderJson: i.optionOrder,
+        pointsSnapshot: i.points,
+      })),
+    )
+
+    await tx
+      .update(entitlements)
+      .set({ attemptsUsed: sql`${entitlements.attemptsUsed} + 1` })
+      .where(eq(entitlements.id, ent.id))
+  })
+
+  const [created] = await db.select().from(attempts).where(eq(attempts.id, attemptId)).limit(1)
+  return c.json(await attemptPayload(created, true), 201)
+})
+
+studentRoutes.get('/attempts/:id', async (c) => {
+  const attempt = await ownedAttempt(c.req.param('id'), c)
+  if (!attempt) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+  return c.json(await attemptPayload(attempt, true))
+})
+
+studentRoutes.patch('/attempts/:id/answers', async (c) => {
+  const attempt = await ownedAttempt(c.req.param('id'), c)
+  if (!attempt) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+  if (attempt.status !== 'in_progress') return c.json({ error: 'Ujian sudah dikumpulkan' }, 409)
+
+  const body = z
+    .object({
+      token: z.string().min(6),
+      rev: z.number().int().nonnegative().default(1),
+      answers: z
+        .array(
+          z.object({
+            itemId: z.string(),
+            selected: z.array(z.string()).optional(),
+            text: z.string().max(8000).optional(),
+          }),
+        )
+        .max(300),
+    })
+    .parse(await c.req.json())
+
+  if (body.token !== attempt.attemptToken) return c.json({ error: 'Sesi ujian tidak valid' }, 409)
+  if (Date.now() > attempt.deadlineAt.getTime() + GRACE_MS) {
+    await finalizeAttempt(attempt.id)
+    return c.json({ error: 'Waktu ujian habis', autoSubmitted: true }, 409)
+  }
+
+  const items = await db
+    .select({ id: attemptItems.id, questionId: attemptItems.questionId })
+    .from(attemptItems)
+    .where(eq(attemptItems.attemptId, attempt.id))
+  const itemMap = new Map(items.map((i) => [i.id, i.questionId]))
+
+  await db.transaction(async (tx) => {
+    for (const row of body.answers) {
+      const questionId = itemMap.get(row.itemId)
+      if (!questionId) continue
+      const response = row.text != null ? { text: row.text } : { selected: row.selected ?? [] }
+      await tx
+        .insert(answersTable)
+        .values({
+          id: newId('ans'),
+          attemptId: attempt.id,
+          attemptItemId: row.itemId,
+          questionId,
+          responseJson: response,
+          rev: body.rev,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: answersTable.attemptItemId,
+          set: {
+            responseJson: response,
+            rev: body.rev,
+            updatedAt: new Date(),
+          },
+        })
+    }
+    await tx.update(attempts).set({ lastSeenAt: new Date() }).where(eq(attempts.id, attempt.id))
+  })
+
+  return c.json({ ok: true, saved: body.answers.length, serverTime: new Date().toISOString() })
+})
+
+studentRoutes.post('/attempts/:id/violations', async (c) => {
+  const attempt = await ownedAttempt(c.req.param('id'), c)
+  if (!attempt) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+
+  const body = z
+    .object({
+      token: z.string().min(6),
+      type: z.string().min(3),
+      meta: z.record(z.any()).optional(),
+    })
+    .parse(await c.req.json())
+
+  if (body.token !== attempt.attemptToken) return c.json({ error: 'Sesi ujian tidak valid' }, 409)
+  if (attempt.status !== 'in_progress') return c.json({ ok: true, closed: true })
+
+  const severity = isMajorViolation(body.type) ? 'major' : 'minor'
+  await db.insert(attemptViolations).values({
+    id: newId('vio'),
+    attemptId: attempt.id,
+    type: body.type,
+    severity,
+    metaJson: body.meta ?? null,
+    ip: clientIp(c),
+    userAgent: c.req.header('user-agent') ?? null,
+  })
+
+  const rows = await db
+    .select({ type: attemptViolations.type, severity: attemptViolations.severity })
+    .from(attemptViolations)
+    .where(eq(attemptViolations.attemptId, attempt.id))
+
+  const majors = rows.filter((r) => r.severity === 'major').length
+  const minors = rows.length - majors
+  const integrity = Math.max(0, 100 - majors * 8 - minors * 2)
+
+  const [exam] = await db.select().from(exams).where(eq(exams.id, attempt.examId)).limit(1)
+  const [template] = exam
+    ? await db
+        .select()
+        .from(examTemplates)
+        .where(eq(examTemplates.id, exam.templateVersionId))
+        .limit(1)
+    : [null]
+  const maxViolations = template?.settingsJson?.maxViolations ?? 5
+
+  const flagged = majors >= maxViolations
+  await db
+    .update(attempts)
+    .set({
+      integrityScore: integrity,
+      flagged: flagged || attempt.flagged,
+      flagReasons: Array.from(new Set([...(attempt.flagReasons ?? []), ...(flagged ? ['violation_threshold'] : [])])),
+    })
+    .where(eq(attempts.id, attempt.id))
+
+  if (flagged) {
+    await finalizeAttempt(attempt.id)
+    return c.json({ integrityScore: integrity, flagged: true, autoSubmitted: true, majors, minors })
+  }
+
+  return c.json({ integrityScore: integrity, flagged: attempt.flagged, autoSubmitted: false, majors, minors })
+})
+
+studentRoutes.post('/attempts/:id/submit', async (c) => {
+  const attempt = await ownedAttempt(c.req.param('id'), c)
+  if (!attempt) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+  if (attempt.status !== 'in_progress') {
+    return c.json({ ok: true, alreadySubmitted: true, result: await resultPayload(attempt.id) })
+  }
+  const body = z.object({ token: z.string().min(6) }).parse(await c.req.json().catch(() => ({})))
+  if (body.token !== attempt.attemptToken) return c.json({ error: 'Sesi ujian tidak valid' }, 409)
+
+  const result = await finalizeAttempt(attempt.id)
+  return c.json({ ok: true, result })
+})
+
+studentRoutes.get('/results/:id', async (c) => {
+  const attempt = await ownedAttempt(c.req.param('id'), c)
+  if (!attempt) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+  return c.json(await resultPayload(attempt.id))
+})
+
+/** Review jawaban setelah ujian selesai — benar/salah + pembahasan. */
+studentRoutes.get('/results/:id/review', async (c) => {
+  const attempt = await ownedAttempt(c.req.param('id'), c)
+  if (!attempt) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+  if (attempt.status === 'in_progress') {
+    return c.json({ error: 'Ujian belum dikumpulkan' }, 409)
+  }
+
+  const rows = await db
+    .select({ item: attemptItems, answer: answersTable, question: questionBank })
+    .from(attemptItems)
+    .leftJoin(answersTable, eq(answersTable.attemptItemId, attemptItems.id))
+    .innerJoin(questionBank, eq(questionBank.id, attemptItems.questionId))
+    .where(eq(attemptItems.attemptId, attempt.id))
+    .orderBy(asc(attemptItems.position))
+
+  const blueprint = attempt.blueprintJson as any
+  const partMeta = new Map<string, { code: string; name: string; skill: string }>()
+  for (const section of blueprint?.sections ?? []) {
+    for (const part of section.parts ?? []) {
+      partMeta.set(part.id, { code: part.code, name: part.name, skill: section.skill })
+    }
+  }
+
+  return c.json({
+    attempt: {
+      id: attempt.id,
+      status: attempt.status,
+      totalScore: attempt.totalScore,
+      band: attempt.band,
+      examType: blueprint?.examType ?? null,
+    },
+    items: rows.map(({ item, answer, question }) => {
+      const optionOrder = (item.optionOrderJson as string[] | null) ?? (question.optionsJson ?? []).map((o) => o.key)
+      const optionText = new Map((question.optionsJson ?? []).map((o) => [o.key, o.text]))
+      const response = (answer?.responseJson as any) ?? null
+      const selected: string[] = response?.selected ?? []
+      const correct = (question.correctJson as string[] | null) ?? []
+
+      return {
+        id: item.id,
+        position: item.position,
+        partId: item.templatePartId,
+        partCode: partMeta.get(item.templatePartId)?.code ?? '',
+        partName: partMeta.get(item.templatePartId)?.name ?? '',
+        skill: partMeta.get(item.templatePartId)?.skill ?? '',
+        type: question.type,
+        stem: question.stem,
+        audioUrl: question.audioUrl,
+        imageUrl: question.imageUrl,
+        groupTitle: null,
+        options: optionOrder.map((key) => ({ key, text: optionText.get(key) ?? '' })),
+        selected,
+        correct,
+        isCorrect: answer?.isCorrect ?? null,
+        scoreRaw: answer?.scoreRaw ?? null,
+        text: response?.text ?? null,
+        explanation: question.explanation,
+      }
+    }),
+  })
+})
+
+studentRoutes.get('/certificate/:serial', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const [row] = await db
+    .select()
+    .from(certificates)
+    .where(and(eq(certificates.serial, c.req.param('serial')), eq(certificates.tenantId, tenant.id)))
+    .limit(1)
+  if (!row) return c.json({ error: 'Sertifikat tidak ditemukan' }, 404)
+
+  const [attempt] = await db.select().from(attempts).where(eq(attempts.id, row.attemptId)).limit(1)
+  if (!attempt || (attempt.userId !== user.id && !user.isSuperadmin)) {
+    return c.json({ error: 'Sertifikat bukan milik Anda' }, 403)
+  }
+
+  return c.json({
+    certificate: row,
+    qr: await qrDataUrl(verifyUrl(row.verifyCode)),
+    verifyUrl: verifyUrl(row.verifyCode),
+    tenant: { name: tenant.name, logoUrl: tenant.logoUrl, brand: tenant.brandJson },
+  })
+})
+
+/* ----------------------------- pesanan ----------------------------- */
+
+studentRoutes.post('/orders', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const body = z
+    .object({
+      packageId: z.string().min(3),
+      newOrder: z.boolean().optional(),
+      method: z.string().optional(),
+    })
+    .parse(await c.req.json())
+
+  const [pkg] = await db
+    .select()
+    .from(packages)
+    .where(and(eq(packages.id, body.packageId), eq(packages.tenantId, tenant.id), eq(packages.isActive, true)))
+    .limit(1)
+  if (!pkg) return c.json({ error: 'Paket tidak ditemukan' }, 404)
+
+  const provider = getProvider()
+
+  // Pakai ulang pesanan yang masih pending. Tanpa ini, menutup popup lalu
+  // menekan "Beli paket" lagi akan membuat transaksi kedua untuk paket yang
+  // sama — dan komisi tercatat dua kali untuk satu pembayaran.
+  if (!body.newOrder) {
+    const [existing] = await db
+      .select()
+      .from(orders)
+      .where(
+        and(
+          eq(orders.userId, user.id),
+          eq(orders.tenantId, tenant.id),
+          eq(orders.packageId, pkg.id),
+          eq(orders.status, 'pending'),
+          gt(orders.expiresAt, new Date()),
+        ),
+      )
+      .orderBy(desc(orders.createdAt))
+      .limit(1)
+
+    if (existing?.providerRef) {
+      // Jangan pakai ulang pesanan Snap kalau pembeli sekarang memilih VA/QRIS,
+      // atau sebaliknya — instruksinya berbeda dan akan menyesatkan.
+      const requestedMethod = body.method ?? 'snap'
+      const existingMethod = (existing.instructions as any)?.method ?? 'snap'
+      if (requestedMethod !== existingMethod) {
+        // Tandai yang lama selesai supaya tidak menumpuk sebagai pending.
+        await db
+          .update(orders)
+          .set({ status: 'expired' })
+          .where(and(eq(orders.id, existing.id), eq(orders.status, 'pending')))
+      } else {
+        // Rapikan sisa duplikat: hanya satu pesanan pending yang boleh hidup per
+        // paket. Tanpa ini, klik "Beli paket" berkali-kali meninggalkan tumpukan
+        // tagihan yang sama di dashboard siswa dan di laporan reseller.
+        await db
+          .update(orders)
+          .set({ status: 'expired' })
+          .where(
+            and(
+              eq(orders.userId, user.id),
+              eq(orders.tenantId, tenant.id),
+              eq(orders.packageId, pkg.id),
+              eq(orders.status, 'pending'),
+              ne(orders.id, existing.id),
+            ),
+          )
+
+        const existingMethod = (existing.instructions as any)?.method
+        return c.json({
+          order: {
+            id: existing.id,
+            invoiceNo: existing.invoiceNo,
+            amountIdr: existing.amountIdr,
+            status: existing.status,
+            provider: existing.provider,
+          },
+          mode: existingMethod
+            ? (CORE_METHODS[existingMethod as CoreMethod]?.mode ?? 'embed')
+            : existing.provider === 'midtrans'
+              ? 'embed'
+              : 'redirect',
+          method: existingMethod ?? 'snap',
+          redirectUrl: existing.redirectUrl,
+          embedToken: existingMethod ? null : existing.providerRef,
+          instructions: existing.instructions ?? null,
+          reused: true,
+        })
+      }
+    }
+  }
+
+  const commissionBps = tenant.commissionBps
+  const commissionIdr = Math.round((pkg.priceIdr * commissionBps) / 10000)
+  const resellerNetIdr = pkg.priceIdr - commissionIdr
+  const orderId = newId('ord')
+  const invoiceNo = `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${orderId.slice(-6).toUpperCase()}`
+
+  await db.insert(orders).values({
+    id: orderId,
+    invoiceNo,
+    tenantId: tenant.id,
+    userId: user.id,
+    packageId: pkg.id,
+    amountIdr: pkg.priceIdr,
+    commissionBps,
+    commissionIdr,
+    resellerNetIdr,
+    status: 'pending',
+    provider: provider.name,
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+  })
+
+  const charge = await createCharge(
+    {
+      orderId,
+      invoiceNo,
+      amountIdr: pkg.priceIdr,
+      customerName: user.name,
+      customerEmail: user.email,
+      description: `${pkg.name} — ${tenant.name}`,
+    },
+    body.method,
+  )
+
+  await db
+    .update(orders)
+    .set({
+      providerRef: charge.providerRef,
+      redirectUrl: charge.redirectUrl,
+      instructions: charge.instructions as Record<string, any> | null,
+    })
+    .where(eq(orders.id, orderId))
+
+  if (charge.status === 'paid') await fulfillOrder(orderId)
+
+  return c.json({
+    order: { id: orderId, invoiceNo, amountIdr: pkg.priceIdr, status: charge.status, provider: provider.name },
+    mode: charge.mode,
+    method: body.method ?? 'snap',
+    redirectUrl: charge.redirectUrl,
+    embedToken: charge.embedToken ?? null,
+    instructions: charge.instructions ?? null,
+    reused: false,
+  }, 201)
+})
+
+/**
+ * Cek status satu pesanan. Dipakai polling di dashboard: cukup ringan, tidak
+ * menyentuh katalog atau daftar attempt.
+ */
+studentRoutes.get('/orders/:id', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const [order] = await db
+    .select()
+    .from(orders)
+    .where(
+      and(eq(orders.id, c.req.param('id')), eq(orders.userId, user.id), eq(orders.tenantId, tenant.id)),
+    )
+    .limit(1)
+  if (!order) return c.json({ error: 'Pesanan tidak ditemukan' }, 404)
+  return c.json({
+    id: order.id,
+    invoiceNo: order.invoiceNo,
+    status: order.status,
+    amountIdr: order.amountIdr,
+    expiresAt: order.expiresAt,
+    method: (order.instructions as any)?.method ?? 'snap',
+    redirectUrl: order.redirectUrl,
+    embedToken:
+      order.status === 'pending' && order.provider === 'midtrans' && !(order.instructions as any)?.method
+        ? order.providerRef
+        : null,
+    instructions: order.instructions ?? null,
+  })
+})
+
+/**
+ * "Saya sudah bayar" — tanya Midtrans langsung, jangan menunggu webhook.
+ * Aman dipanggil berkali-kali: `fulfillOrder` idempoten dan rekonsiliasi tidak
+ * pernah menurunkan status yang sudah lunas.
+ */
+studentRoutes.post('/orders/:id/reconcile', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const [order] = await db
+    .select({ id: orders.id, status: orders.status })
+    .from(orders)
+    .where(
+      and(eq(orders.id, c.req.param('id')), eq(orders.userId, user.id), eq(orders.tenantId, tenant.id)),
+    )
+    .limit(1)
+  if (!order) return c.json({ error: 'Pesanan tidak ditemukan' }, 404)
+
+  const result = await reconcileOrder(order.id)
+  return c.json({ ...result, status: result.outcome })
+})
+
+studentRoutes.post('/orders/:id/mock-pay', async (c) => {
+  if (config.paymentProvider !== 'mock') return c.json({ error: 'Tidak tersedia' }, 404)
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const [order] = await db
+    .select()
+    .from(orders)
+    .where(and(eq(orders.id, c.req.param('id')), eq(orders.userId, user.id), eq(orders.tenantId, tenant.id)))
+    .limit(1)
+  if (!order) return c.json({ error: 'Pesanan tidak ditemukan' }, 404)
+  await fulfillOrder(order.id)
+  return c.json({ ok: true })
+})
+
+studentRoutes.get('/orders', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const rows = await db
+    .select({ order: orders, pkg: packages })
+    .from(orders)
+    .innerJoin(packages, eq(packages.id, orders.packageId))
+    .where(and(eq(orders.userId, user.id), eq(orders.tenantId, tenant.id)))
+    .orderBy(desc(orders.createdAt))
+  return c.json({
+    orders: rows.map(({ order, pkg }) => ({
+      id: order.id,
+      invoiceNo: order.invoiceNo,
+      packageId: order.packageId,
+      packageName: pkg.name,
+      amountIdr: order.amountIdr,
+      status: order.status,
+      redirectUrl: order.redirectUrl,
+      // Token Snap hanya berguna selama pesanan masih bisa dibayar, dan hanya
+      // untuk pemilik pesanan itu sendiri (query di atas sudah memfilter userId).
+      embedToken:
+        order.status === 'pending' && order.provider === 'midtrans' && !(order.instructions as any)?.method
+          ? order.providerRef
+          : null,
+      method: (order.instructions as any)?.method ?? 'snap',
+      instructions: order.instructions ?? null,
+      expiresAt: order.expiresAt,
+      createdAt: order.createdAt,
+    })),
+  })
+})
+
+/* ----------------------------- helper ----------------------------- */
+
+async function ownedAttempt(id: string, c: any) {
+  const tenant = c.get('tenant')
+  const user = c.get('user')
+  if (!tenant || !user) return null
+  const [row] = await db
+    .select()
+    .from(attempts)
+    .where(and(eq(attempts.id, id), eq(attempts.tenantId, tenant.id)))
+    .limit(1)
+  if (!row) return null
+  if (row.userId !== user.id && !user.isSuperadmin) return null
+  return row
+}
+
+async function attemptPayload(attempt: typeof attempts.$inferSelect, includeToken = false) {
+  const [exam] = await db.select().from(exams).where(eq(exams.id, attempt.examId)).limit(1)
+  const items = await db
+    .select()
+    .from(attemptItems)
+    .where(eq(attemptItems.attemptId, attempt.id))
+    .orderBy(asc(attemptItems.position))
+  const groups = await db
+    .select()
+    .from(attemptGroups)
+    .where(eq(attemptGroups.attemptId, attempt.id))
+    .orderBy(asc(attemptGroups.position))
+
+  const questionIds = items.map((i) => i.questionId)
+  const bank = questionIds.length
+    ? await db.select().from(questionBank).where(inArray(questionBank.id, questionIds))
+    : []
+  const bankMap = new Map(bank.map((q) => [q.id, q]))
+
+  const saved = await db
+    .select()
+    .from(answersTable)
+    .where(eq(answersTable.attemptId, attempt.id))
+  const answerMap = new Map(saved.map((a) => [a.attemptItemId, a.responseJson]))
+
+  const sections = (attempt.blueprintJson?.sections ?? []) as any[]
+
+  return {
+    attempt: {
+      id: attempt.id,
+      examTitle: exam?.title ?? 'Ujian',
+      examType: exam?.examType ?? 'toefl_itp',
+      status: attempt.status,
+      startedAt: attempt.startedAt,
+      deadlineAt: attempt.deadlineAt,
+      integrityScore: attempt.integrityScore,
+      flagged: attempt.flagged,
+      token: includeToken ? attempt.attemptToken : undefined,
+    },
+    sections,
+    groups,
+    items: items
+      .map((item) => {
+        const q = bankMap.get(item.questionId)
+        if (!q) return null
+        const optionMap = new Map((q.optionsJson ?? []).map((o) => [o.key, o.text]))
+        const ordered = (item.optionOrderJson?.length ? item.optionOrderJson : (q.optionsJson ?? []).map((o) => o.key))
+          .map((key) => ({ key, text: optionMap.get(key) ?? '' }))
+        return {
+          id: item.id,
+          partId: item.templatePartId,
+          groupId: item.groupId,
+          position: item.position,
+          groupPosition: item.groupPosition,
+          type: q.type,
+          stem: q.stem,
+          options: ordered,
+          audioUrl: q.audioUrl,
+          imageUrl: q.imageUrl,
+          points: item.pointsSnapshot,
+          response: answerMap.get(item.id) ?? null,
+        }
+      })
+      .filter(Boolean),
+  }
+}
+
+export async function finalizeAttempt(attemptId: string, opts: { force?: boolean } = {}) {
+  const [attempt] = await db.select().from(attempts).where(eq(attempts.id, attemptId)).limit(1)
+  if (!attempt) throw new Error('Attempt tidak ditemukan')
+  if (attempt.status !== 'in_progress' && !opts.force) return resultPayload(attemptId)
+
+  const items = await db.select().from(attemptItems).where(eq(attemptItems.attemptId, attemptId))
+  const questionIds = items.map((i) => i.questionId)
+  const bank = questionIds.length
+    ? await db.select().from(questionBank).where(inArray(questionBank.id, questionIds))
+    : []
+  const bankMap = new Map(bank.map((q) => [q.id, q]))
+  const saved = await db.select().from(answersTable).where(eq(answersTable.attemptId, attemptId))
+  const answerMap = new Map(saved.map((a) => [a.attemptItemId, a]))
+
+  const scored = new Map<string, { correct: boolean; manualScore?: number | null }>()
+  for (const item of items) {
+    const q = bankMap.get(item.questionId)
+    const answer = answerMap.get(item.id)
+    if (!q) continue
+    if (q.type === 'essay' || q.type === 'speaking') {
+      scored.set(item.questionId, {
+        correct: false,
+        manualScore: answer?.scoreRaw != null ? answer.scoreRaw / 10 : null,
+      })
+      continue
+    }
+    const selected = (answer?.responseJson?.selected ?? []) as string[]
+    const correctKeys = q.correctJson ?? []
+    const isCorrect =
+      q.type === 'multi'
+        ? selected.length === correctKeys.length && correctKeys.every((k) => selected.includes(k))
+        : selected[0] === correctKeys[0]
+    scored.set(item.questionId, { correct: isCorrect })
+
+    if (answer) {
+      await db
+        .update(answersTable)
+        .set({ isCorrect, scoreRaw: isCorrect ? 10 : 0, maxPoints: 10, gradedAt: new Date() })
+        .where(eq(answersTable.id, answer.id))
+    } else {
+      await db.insert(answersTable).values({
+        id: newId('ans'),
+        attemptId,
+        attemptItemId: item.id,
+        questionId: item.questionId,
+        responseJson: { selected: [] },
+        isCorrect,
+        scoreRaw: 0,
+        maxPoints: 10,
+        gradedAt: new Date(),
+      })
+    }
+  }
+
+  const [exam] = await db.select().from(exams).where(eq(exams.id, attempt.examId)).limit(1)
+  const [template] = exam
+    ? await db
+        .select()
+        .from(examTemplates)
+        .where(eq(examTemplates.id, exam.templateVersionId))
+        .limit(1)
+    : [null]
+
+  let bands: ScoringBand[] = []
+  if (template?.scoringProfileId) {
+    const rows = await db
+      .select()
+      .from(scoreBands)
+      .where(eq(scoreBands.profileId, template.scoringProfileId))
+    bands = rows.map((r) => ({
+      partKey: r.partKey,
+      level: r.level,
+      rawMin: r.rawMin,
+      rawMax: r.rawMax,
+      outMin: r.outMin,
+      outMax: r.outMax,
+      mode: r.mode,
+      mapJson: r.mapJson,
+    }))
+  }
+
+  const outcome = scoreAttempt({
+    examType: (exam?.examType ?? 'toefl_itp') as any,
+    blueprint: attempt.blueprintJson ?? { sections: [] },
+    items,
+    answers: scored,
+    bands,
+    manualPending: false,
+  })
+
+  const rawByPart: Record<string, number> = {}
+  for (const part of outcome.parts) rawByPart[part.code] = part.correct
+
+  await db
+    .update(attempts)
+    .set({
+      status: outcome.needsManualGrading ? 'submitted' : 'graded',
+      submittedAt: attempt.submittedAt ?? new Date(),
+      rawJson: rawByPart,
+      scaledJson: { sections: outcome.sections, parts: outcome.parts, level: outcome.level },
+      totalScore: outcome.total,
+      band: outcome.band,
+    })
+    .where(eq(attempts.id, attemptId))
+
+  if (!outcome.needsManualGrading && (outcome.total != null || outcome.band != null)) {
+    await issueCertificate(attemptId).catch((err) => console.error('[certificate]', err))
+  }
+
+  return resultPayload(attemptId)
+}
+
+async function resultPayload(attemptId: string) {
+  const [row] = await db
+    .select({ attempt: attempts, exam: exams, tenant: tenants })
+    .from(attempts)
+    .innerJoin(exams, eq(exams.id, attempts.examId))
+    .innerJoin(tenants, eq(tenants.id, attempts.tenantId))
+    .where(eq(attempts.id, attemptId))
+    .limit(1)
+  if (!row) throw new Error('Attempt tidak ditemukan')
+
+  const [cert] = await db
+    .select()
+    .from(certificates)
+    .where(eq(certificates.attemptId, attemptId))
+    .limit(1)
+
+  const violations = await db
+    .select({ type: attemptViolations.type, severity: attemptViolations.severity, at: attemptViolations.at })
+    .from(attemptViolations)
+    .where(eq(attemptViolations.attemptId, attemptId))
+    .orderBy(asc(attemptViolations.at))
+
+  return {
+    attempt: {
+      id: row.attempt.id,
+      status: row.attempt.status,
+      startedAt: row.attempt.startedAt,
+      submittedAt: row.attempt.submittedAt,
+      totalScore: row.attempt.totalScore,
+      band: row.attempt.band,
+      integrityScore: row.attempt.integrityScore,
+      flagged: row.attempt.flagged,
+      examTitle: row.exam.title,
+      examType: row.exam.examType,
+    },
+    scoreLabel: formatScore(row.exam.examType, {
+      sections: [],
+      total: row.attempt.totalScore,
+      band: row.attempt.band,
+      level: null,
+      needsManualGrading: row.attempt.status === 'submitted',
+      parts: [],
+    }),
+    sections: row.attempt.scaledJson?.sections ?? [],
+    parts: row.attempt.scaledJson?.parts ?? [],
+    level: row.attempt.scaledJson?.level ?? levelFor(row.exam.examType, row.attempt.totalScore, row.attempt.band),
+    violations: violations.map((v) => ({
+      ...v,
+      label: VIOLATION_LABEL[v.type as keyof typeof VIOLATION_LABEL]?.id ?? v.type,
+    })),
+    certificate: cert
+      ? {
+          serial: cert.serial,
+          verifyCode: cert.verifyCode,
+          status: cert.status,
+          verifyUrl: verifyUrl(cert.verifyCode),
+          qr: await qrDataUrl(verifyUrl(cert.verifyCode)),
+        }
+      : null,
+  }
+}

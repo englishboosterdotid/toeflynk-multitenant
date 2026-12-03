@@ -1,0 +1,81 @@
+import { eq } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { db } from '../db/client'
+import { orders, webhookEvents } from '../db/schema'
+import { newId } from '../lib/ids'
+import { getProvider, fulfillOrder } from '../services/payment'
+
+export const webhookRoutes = new Hono()
+
+webhookRoutes.post('/:provider', async (c) => {
+  const name = c.req.param('provider')
+  const provider = getProvider()
+  if (name !== provider.name) return c.json({ error: 'Provider tidak aktif' }, 404)
+
+  const raw = await c.req.text()
+  let body: any
+  try {
+    body = JSON.parse(raw)
+  } catch {
+    return c.json({ error: 'Payload tidak valid' }, 400)
+  }
+
+  const parsed = provider.parseWebhook(c.req.raw.headers, body)
+  if (!parsed) return c.json({ error: 'Signature tidak valid' }, 401)
+
+  const [event] = await db
+    .insert(webhookEvents)
+    .values({
+      id: newId('whk'),
+      provider: provider.name,
+      eventId: parsed.eventId,
+      payloadJson: body,
+    })
+    .onConflictDoNothing({ target: [webhookEvents.provider, webhookEvents.eventId] })
+    .returning()
+
+  if (!event) return c.json({ ok: true, duplicate: true })
+
+  const [order] = await db.select().from(orders).where(eq(orders.invoiceNo, parsed.orderRef)).limit(1)
+  if (!order) {
+    await db.update(webhookEvents).set({ processedAt: new Date() }).where(eq(webhookEvents.id, event.id))
+    return c.json({ ok: true, ignored: 'order_not_found' })
+  }
+
+  // Defence in depth: the signature already proves the payload came from the
+  // provider, but a mismatched amount means the notification does not describe
+  // this order. Refuse rather than grant access for the wrong sum.
+  if (parsed.amountIdr != null && parsed.amountIdr !== order.amountIdr) {
+    await db.update(webhookEvents).set({ processedAt: new Date() }).where(eq(webhookEvents.id, event.id))
+    console.warn(
+      `[webhook] amount mismatch for ${order.invoiceNo}: provider ${parsed.amountIdr} vs order ${order.amountIdr}`,
+    )
+    return c.json({ ok: true, ignored: 'amount_mismatch' })
+  }
+
+  switch (parsed.status) {
+    case 'paid':
+      await fulfillOrder(order.id)
+      break
+    case 'failed':
+      // Never downgrade a paid order — late failure notices must not revoke access.
+      if (order.status === 'pending') {
+        await db.update(orders).set({ status: 'failed' }).where(eq(orders.id, order.id))
+      }
+      break
+    case 'reversed':
+      // Refund / chargeback: mark for manual review rather than silently revoking.
+      if (order.status === 'pending') {
+        await db.update(orders).set({ status: 'failed' }).where(eq(orders.id, order.id))
+      } else {
+        console.warn(`[webhook] reversal for ${order.invoiceNo} — needs manual review`)
+      }
+      break
+    case 'pending':
+      // Progress notification — nothing to change.
+      break
+  }
+
+  await db.update(webhookEvents).set({ processedAt: new Date() }).where(eq(webhookEvents.id, event.id))
+  return c.json({ ok: true })
+})

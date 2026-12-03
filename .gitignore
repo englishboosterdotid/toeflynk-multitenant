@@ -1,0 +1,28 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+*.log
+data
+.DS_Store
+.workbuddy-ai
+tmp
+# Binary cloudflared yang diunduh untuk tunnel lokal.
+tools/
+
+# TLS material — never commit certificates or keys.
+deploy/certs/*.pem
+deploy/certs/*.key
+deploy/certs/*.crt
+!deploy/certs/README.md
+
+# Local uploads (served from R2 in production).
+public/uploads/*
+!public/uploads/.gitkeep
+
+# Screenshot & skrip verifikasi lokal (bukan bagian aplikasi).
+scripts/dev/
+
+# Catatan email sementara dari pengujian lokal.
+.e

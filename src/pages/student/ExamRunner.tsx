@@ -1,0 +1,587 @@
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, Flag, Maximize, Play, Send, VolumeX } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { Alert, Button, Modal, Spinner } from '../../components/ui'
+import { api, ApiError } from '../../lib/api'
+import { duration } from '../../lib/format'
+import { useI18n } from '../../lib/i18n'
+
+interface Item {
+  id: string
+  partId: string
+  groupId: string | null
+  position: number
+  type: 'mc' | 'multi' | 'essay' | 'speaking'
+  stem: string
+  options: { key: string; text: string }[]
+  audioUrl: string | null
+  imageUrl: string | null
+  points: number
+  response: any
+}
+
+interface Group {
+  id: string
+  templatePartId: string
+  title: string | null
+  body: string | null
+  audioUrl: string | null
+  imageUrl: string | null
+  position: number
+}
+
+interface Section {
+  id: string
+  skill: string
+  position: number
+  durationMin: number
+  instructions: string | null
+  parts: { id: string; code: string; name: string; position: number; instructions: string | null; audioMode: string }[]
+}
+
+interface Payload {
+  attempt: {
+    id: string
+    examTitle: string
+    examType: string
+    status: string
+    deadlineAt: string
+    token: string
+    integrityScore: number
+    flagged: boolean
+  }
+  sections: Section[]
+  groups: Group[]
+  items: Item[]
+}
+
+export default function ExamRunner() {
+  const { slug = '', attemptId = '' } = useParams()
+  const navigate = useNavigate()
+  const { t } = useI18n()
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['attempt', slug, attemptId],
+    queryFn: () => api.get<Payload>(`/api/t/${slug}/student/attempts/${attemptId}`),
+    refetchOnWindowFocus: false,
+    staleTime: Infinity,
+  })
+
+  const [started, setStarted] = useState(false)
+  const [index, setIndex] = useState(0)
+  const [answers, setAnswers] = useState<Record<string, string[]>>({})
+  const [textAnswers, setTextAnswers] = useState<Record<string, string>>({})
+  const [flags, setFlags] = useState<Record<string, boolean>>({})
+  const [violations, setViolations] = useState(0)
+  const [integrity, setIntegrity] = useState(100)
+  const [now, setNow] = useState(Date.now())
+  const [confirmSubmit, setConfirmSubmit] = useState(false)
+  const [fullscreenLost, setFullscreenLost] = useState(false)
+  const [playedGroups, setPlayedGroups] = useState<Record<string, boolean>>({})
+  const [notice, setNotice] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const dirty = useRef(false)
+  const rev = useRef(1)
+  const submittingRef = useRef(false)
+
+  const attempt = data?.attempt
+  const items = data?.items ?? []
+  const current = items[index]
+  const deadline = attempt ? new Date(attempt.deadlineAt).getTime() : 0
+
+  useEffect(() => {
+    if (data) {
+      const initial: Record<string, string[]> = {}
+      const texts: Record<string, string> = {}
+      for (const item of data.items) {
+        if (item.response?.selected) initial[item.id] = item.response.selected
+        if (item.response?.text) texts[item.id] = item.response.text
+      }
+      setAnswers(initial)
+      setTextAnswers(texts)
+      setIntegrity(data.attempt.integrityScore)
+    }
+  }, [data])
+
+  useEffect(() => {
+    if (!attempt || attempt.status !== 'in_progress') return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [attempt])
+
+  const remaining = Math.max(0, Math.floor((deadline - now) / 1000))
+
+  const save = useCallback(
+    async (force = false) => {
+      if (!attempt || attempt.status !== 'in_progress') return
+      if (!dirty.current && !force) return
+      dirty.current = false
+      rev.current += 1
+      const payload = items
+        .map((item) => ({
+          itemId: item.id,
+          selected: answers[item.id] ?? [],
+          text: textAnswers[item.id] ?? undefined,
+        }))
+        .filter((row) => row.selected.length > 0 || (row.text ?? '').length > 0)
+
+      try {
+        await api.patch(`/api/t/${slug}/student/attempts/${attempt.id}/answers`, {
+          token: attempt.token,
+          rev: rev.current,
+          answers: payload,
+        })
+      } catch (err) {
+        if (err instanceof ApiError && err.message.includes('Waktu')) {
+          navigate(`/${slug}/app/hasil/${attempt.id}`)
+        }
+      }
+    },
+    [answers, attempt, items, navigate, slug, textAnswers],
+  )
+
+  useEffect(() => {
+    if (!started) return
+    const timer = setInterval(() => save(), 8000)
+    return () => clearInterval(timer)
+  }, [save, started])
+
+  const record = useCallback(
+    async (type: string, meta?: Record<string, any>) => {
+      if (!attempt || attempt.status !== 'in_progress') return
+      setViolations((v) => v + 1)
+      try {
+        const res = await api.post<{ integrityScore: number; flagged: boolean; autoSubmitted: boolean }>(
+          `/api/t/${slug}/student/attempts/${attempt.id}/violations`,
+          { token: attempt.token, type, meta },
+        )
+        setIntegrity(res.integrityScore)
+        if (res.autoSubmitted) {
+          submittingRef.current = true
+          navigate(`/${slug}/app/hasil/${attempt.id}`)
+        } else {
+          setNotice(t('student.violation'))
+          setTimeout(() => setNotice(''), 3500)
+        }
+      } catch {
+        /* diamkan */
+      }
+    },
+    [attempt, navigate, slug, t],
+  )
+
+  useEffect(() => {
+    if (!started || !attempt || attempt.status !== 'in_progress') return
+
+    const onVisibility = () => {
+      if (document.hidden) record('tab_blur')
+    }
+    const onFullscreen = () => {
+      if (!document.fullscreenElement) {
+        setFullscreenLost(true)
+        record('fullscreen_exit')
+      } else {
+        setFullscreenLost(false)
+      }
+    }
+    const block = (type: string) => (e: Event) => {
+      e.preventDefault()
+      record(type)
+    }
+    const onCopy = block('copy_attempt')
+    const onPaste = block('paste_attempt')
+    const onContext = block('context_menu')
+    const onKey = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase()
+      if (
+        e.key === 'F12' ||
+        (e.ctrlKey && e.shiftKey && ['i', 'j', 'c'].includes(k)) ||
+        (e.ctrlKey && ['u', 'p', 's'].includes(k)) ||
+        e.key === 'PrintScreen'
+      ) {
+        e.preventDefault()
+        record('devtools_shortcut')
+      }
+    }
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
+    document.addEventListener('fullscreenchange', onFullscreen)
+    document.addEventListener('copy', onCopy)
+    document.addEventListener('paste', onPaste)
+    document.addEventListener('contextmenu', onContext)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      document.removeEventListener('fullscreenchange', onFullscreen)
+      document.removeEventListener('copy', onCopy)
+      document.removeEventListener('paste', onPaste)
+      document.removeEventListener('contextmenu', onContext)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('beforeunload', onBeforeUnload)
+    }
+  }, [attempt, record, started])
+
+  const submit = useCallback(
+    async (auto = false) => {
+      if (!attempt || submittingRef.current) return
+      submittingRef.current = true
+      setSubmitting(true)
+      try {
+        await save(true)
+        await api.post(`/api/t/${slug}/student/attempts/${attempt.id}/submit`, { token: attempt.token })
+        if (document.fullscreenElement) await document.exitFullscreen().catch(() => {})
+        navigate(`/${slug}/app/hasil/${attempt.id}`)
+      } catch (err) {
+        submittingRef.current = false
+        setSubmitting(false)
+        setNotice(err instanceof ApiError ? err.message : 'Gagal mengumpulkan ujian')
+        if (auto) navigate(`/${slug}/app/hasil/${attempt.id}`)
+      }
+    },
+    [attempt, navigate, save, slug],
+  )
+
+  useEffect(() => {
+    if (!started || !attempt || attempt.status !== 'in_progress') return
+    if (remaining === 0 && !submittingRef.current) submit(true)
+  }, [remaining, started, attempt, submit])
+
+  const sectionOf = useMemo(() => {
+    const map = new Map<string, Section>()
+    const partMap = new Map<string, Section>()
+    for (const section of data?.sections ?? []) {
+      for (const part of section.parts) {
+        map.set(part.id, section)
+        partMap.set(part.id, section)
+      }
+    }
+    return { sectionByPart: map }
+  }, [data])
+
+  const currentSection = current ? sectionOf.sectionByPart.get(current.partId) : null
+  const currentPart = currentSection?.parts.find((p) => p.id === current?.partId)
+  const currentGroup = current?.groupId ? data?.groups.find((g) => g.id === current.groupId) : null
+
+  if (isLoading) return <Spinner label="Menyiapkan ujian…" />
+  if (error || !data || !attempt) {
+    return (
+      <div className="mx-auto max-w-lg px-5 py-20">
+        <Alert tone="error">Ujian tidak dapat dibuka. {error instanceof ApiError ? error.message : ''}</Alert>
+      </div>
+    )
+  }
+
+  if (attempt.status !== 'in_progress' && !submitting) {
+    navigate(`/${slug}/app/hasil/${attempt.id}`, { replace: true })
+  }
+
+  if (!started) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-ink-900 px-5 py-10">
+        <div className="w-full max-w-lg rounded-3xl bg-white p-7 shadow-2xl">
+          <p className="text-xs font-bold uppercase tracking-wider text-brand-600">{attempt.examTitle}</p>
+          <h1 className="mt-2 text-2xl font-extrabold">{t('student.examRules')}</h1>
+          <ul className="mt-4 space-y-2.5 text-sm text-ink-600">
+            {[
+              t('student.ruleFullscreen'),
+              t('student.ruleTab'),
+              t('student.ruleCopy'),
+              t('student.ruleAudio'),
+              t('student.ruleAuto'),
+            ].map((rule) => (
+              <li key={rule} className="flex gap-2">
+                <Check size={16} className="mt-0.5 shrink-0 text-emerald-600" />
+                {rule}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-5 flex items-center justify-between rounded-xl bg-ink-50 px-4 py-3 text-sm">
+            <span className="text-ink-500">{t('student.timeLeft')}</span>
+            <span className="font-mono font-bold">{duration(remaining)}</span>
+          </div>
+          <Button
+            className="mt-5 w-full"
+            onClick={async () => {
+              try {
+                await document.documentElement.requestFullscreen()
+              } catch {
+                /* browser menolak */
+              }
+              setStarted(true)
+            }}
+          >
+            <Maximize size={16} /> {t('student.agree')}
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  const answeredCount = items.filter((i) => (answers[i.id]?.length ?? 0) > 0 || (textAnswers[i.id]?.length ?? 0) > 0).length
+
+  const setAnswer = (itemId: string, key: string, multi: boolean) => {
+    dirty.current = true
+    setAnswers((prev) => {
+      const existing = prev[itemId] ?? []
+      if (!multi) return { ...prev, [itemId]: [key] }
+      return {
+        ...prev,
+        [itemId]: existing.includes(key) ? existing.filter((k) => k !== key) : [...existing, key],
+      }
+    })
+  }
+
+  return (
+    <div className="min-h-screen select-none bg-ink-50">
+      <div className="exam-watermark" aria-hidden>
+        {Array.from({ length: 12 }).map((_, i) => (
+          <span key={i}>{t('student.examRules')} · {attempt.id.slice(-6)}</span>
+        ))}
+      </div>
+
+      <header className="sticky top-0 z-30 border-b border-ink-200 bg-white">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold text-ink-400">{attempt.examTitle}</p>
+            <p className="truncate text-sm font-bold">
+              {currentSection?.skill?.toUpperCase()} · {currentPart?.name}
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className={`rounded-xl px-3 py-1.5 text-center ${remaining < 300 ? 'bg-rose-50 text-rose-700' : 'bg-ink-100 text-ink-700'}`}>
+              <p className="text-[10px] font-semibold uppercase tracking-wide opacity-70">{t('student.timeLeft')}</p>
+              <p className="font-mono text-base font-bold leading-tight">{duration(remaining)}</p>
+            </div>
+            <div className="hidden text-center sm:block">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-400">{t('student.integrity')}</p>
+              <p className={`text-base font-bold ${integrity < 70 ? 'text-rose-600' : 'text-emerald-600'}`}>{integrity}</p>
+            </div>
+            <Button variant="danger" onClick={() => setConfirmSubmit(true)}>
+              <Send size={15} /> <span className="hidden sm:inline">{t('student.submitExam')}</span>
+            </Button>
+          </div>
+        </div>
+        <div className="h-1 w-full bg-ink-100">
+          <div className="h-1 bg-brand-600 transition-all" style={{ width: `${(answeredCount / items.length) * 100}%` }} />
+        </div>
+      </header>
+
+      {notice ? (
+        <div className="fixed left-1/2 top-20 z-40 -translate-x-1/2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-lg">
+          <AlertTriangle size={14} className="mr-1 inline" /> {notice}
+        </div>
+      ) : null}
+
+      {fullscreenLost ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink-900/80 px-5">
+          <div className="max-w-sm rounded-2xl bg-white p-6 text-center">
+            <p className="text-sm font-semibold">{t('student.fullscreenRequired')}</p>
+            <Button
+              className="mt-4 w-full"
+              onClick={async () => {
+                await document.documentElement.requestFullscreen().catch(() => {})
+                setFullscreenLost(false)
+              }}
+            >
+              <Maximize size={16} /> {t('student.enterFullscreen')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <main className="mx-auto grid max-w-6xl gap-5 px-4 py-6 lg:grid-cols-[1fr_260px]">
+        <div className="rounded-2xl border border-ink-200 bg-white">
+          <div className="flex items-center justify-between border-b border-ink-100 px-5 py-3">
+            <p className="text-xs font-semibold text-ink-500">
+              {t('student.question')} {index + 1} {t('student.of')} {items.length}
+            </p>
+            <button
+              onClick={() => setFlags((f) => ({ ...f, [current.id]: !f[current.id] }))}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${flags[current.id] ? 'bg-amber-100 text-amber-700' : 'text-ink-400 hover:bg-ink-100'}`}
+            >
+              <Flag size={13} /> {t('student.flag')}
+            </button>
+          </div>
+
+          <div className="px-5 py-6">
+            {currentGroup ? (
+              <div className="mb-6 rounded-xl border border-ink-100 bg-ink-50 p-4">
+                {currentGroup.title ? <p className="mb-2 text-sm font-bold">{currentGroup.title}</p> : null}
+                {currentGroup.imageUrl ? <img src={currentGroup.imageUrl} alt="" className="mb-3 max-h-72 rounded-lg" /> : null}
+                {currentGroup.audioUrl ? (
+                  playedGroups[currentGroup.id] ? (
+                    <p className="flex items-center gap-2 text-xs font-semibold text-ink-400">
+                      <VolumeX size={14} /> Audio sudah diputar (tidak dapat diulang)
+                    </p>
+                  ) : (
+                    <audio
+                      controls
+                      autoPlay
+                      controlsList="nodownload noplaybackrate"
+                      className="w-full"
+                      src={currentGroup.audioUrl}
+                      onEnded={() => setPlayedGroups((p) => ({ ...p, [currentGroup.id]: true }))}
+                    />
+                  )
+                ) : currentGroup.body && currentSection?.skill === 'listening' ? (
+                  <button
+                    className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                    disabled={playedGroups[currentGroup.id]}
+                    onClick={() => {
+                      const utter = new SpeechSynthesisUtterance(currentGroup.body ?? '')
+                      utter.rate = 0.95
+                      utter.onend = () => setPlayedGroups((p) => ({ ...p, [currentGroup.id]: true }))
+                      speechSynthesis.speak(utter)
+                      setPlayedGroups((p) => ({ ...p, [currentGroup.id]: true }))
+                    }}
+                  >
+                    <Play size={14} /> {playedGroups[currentGroup.id] ? 'Audio sudah diputar' : 'Putar audio'}
+                  </button>
+                ) : currentGroup.body ? (
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-ink-700">{currentGroup.body}</p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {current.imageUrl ? <img src={current.imageUrl} alt="" className="mb-4 max-h-72 rounded-lg" /> : null}
+            {current.audioUrl && !currentGroup ? (
+              playedGroups[current.id] ? (
+                <p className="mb-3 text-xs font-semibold text-ink-400">Audio sudah diputar</p>
+              ) : (
+                <audio
+                  controls
+                  autoPlay
+                  controlsList="nodownload noplaybackrate"
+                  className="mb-4 w-full"
+                  src={current.audioUrl}
+                  onEnded={() => setPlayedGroups((p) => ({ ...p, [current.id]: true }))}
+                />
+              )
+            ) : null}
+
+            <p className="whitespace-pre-line text-base font-semibold leading-relaxed">{current.stem}</p>
+
+            {current.type === 'essay' || current.type === 'speaking' ? (
+              <div className="mt-5">
+                <textarea
+                  className="input min-h-56"
+                  placeholder={t('student.essayPlaceholder')}
+                  value={textAnswers[current.id] ?? ''}
+                  onChange={(e) => {
+                    dirty.current = true
+                    setTextAnswers((prev) => ({ ...prev, [current.id]: e.target.value }))
+                  }}
+                />
+                <p className="mt-1 text-xs text-ink-400">
+                  {(textAnswers[current.id] ?? '').trim().split(/\s+/).filter(Boolean).length} {t('student.words')}
+                </p>
+              </div>
+            ) : (
+              <div className="mt-5 space-y-2.5">
+                {current.options.map((option) => {
+                  const selected = answers[current.id]?.includes(option.key)
+                  return (
+                    <button
+                      key={option.key}
+                      onClick={() => setAnswer(current.id, option.key, current.type === 'multi')}
+                      className={`flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left text-sm transition ${
+                        selected ? 'border-brand-500 bg-brand-50 text-brand-800' : 'border-ink-200 hover:border-ink-300'
+                      }`}
+                    >
+                      <span
+                        className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-xs font-bold ${
+                          selected ? 'bg-brand-600 text-white' : 'bg-ink-100 text-ink-600'
+                        }`}
+                      >
+                        {option.key}
+                      </span>
+                      <span className="leading-relaxed">{option.text}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between border-t border-ink-100 px-5 py-3">
+            <Button variant="ghost" disabled={index === 0} onClick={() => setIndex((i) => Math.max(0, i - 1))}>
+              <ChevronLeft size={16} /> {t('common.back')}
+            </Button>
+            <Button
+              disabled={index >= items.length - 1}
+              onClick={() => {
+                save()
+                setIndex((i) => Math.min(items.length - 1, i + 1))
+              }}
+            >
+              {t('common.next')} <ChevronRight size={16} />
+            </Button>
+          </div>
+        </div>
+
+        <aside className="space-y-4">
+          <div className="rounded-2xl border border-ink-200 bg-white p-4">
+            <p className="mb-3 text-xs font-bold uppercase tracking-wide text-ink-500">
+              {t('student.answered')}: {answeredCount}/{items.length}
+            </p>
+            <div className="grid grid-cols-6 gap-1.5">
+              {items.map((item, i) => {
+                const done = (answers[item.id]?.length ?? 0) > 0 || (textAnswers[item.id]?.length ?? 0) > 0
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => setIndex(i)}
+                    className={`grid h-8 place-items-center rounded-md text-xs font-semibold ${
+                      i === index
+                        ? 'bg-ink-900 text-white'
+                        : flags[item.id]
+                          ? 'bg-amber-100 text-amber-700'
+                          : done
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-ink-100 text-ink-500'
+                    }`}
+                  >
+                    {i + 1}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-ink-200 bg-white p-4 text-xs text-ink-500">
+            <p className="font-semibold text-ink-700">{t('student.examRules')}</p>
+            <p className="mt-2 leading-relaxed">{t('student.ruleTab')}</p>
+            <p className="mt-2 leading-relaxed">{t('student.ruleAuto')}</p>
+          </div>
+        </aside>
+      </main>
+
+      <Modal
+        open={confirmSubmit}
+        onClose={() => setConfirmSubmit(false)}
+        title={t('student.submitExam')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmSubmit(false)}>{t('common.cancel')}</Button>
+            <Button variant="danger" disabled={submitting} onClick={() => submit(false)}>
+              {submitting ? t('common.loading') : t('student.submitExam')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-ink-600">{t('student.submitConfirm')}</p>
+        <div className="mt-4 rounded-xl bg-ink-50 p-3 text-xs text-ink-500">
+          {t('student.answered')}: <strong>{answeredCount}</strong> / {items.length} · {t('student.integrity')}:{' '}
+          <strong>{integrity}</strong>
+        </div>
+      </Modal>
+    </div>
+  )
+}

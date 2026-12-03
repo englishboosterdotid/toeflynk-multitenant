@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: toeflynk-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: toeflynk
+      POSTGRES_PASSWORD: toeflynk
+      POSTGRES_DB: toeflynk
+    ports:
+      - '5433:5432'
+    volumes:
+      - toeflynk_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U toeflynk -d toeflynk']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  toeflynk_pgdata:
