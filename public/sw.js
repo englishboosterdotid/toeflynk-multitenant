@@ -5,15 +5,17 @@
  * deployed build is picked up immediately, with the cached shell used only
  * when the device is offline.
  */
-const CACHE = 'toeflynk-shell-v1'
+const CACHE = 'toeflynk-shell-v2'
 const SHELL = [
   '/',
   '/index.html',
   '/offline.html',
   '/manifest.webmanifest',
-  '/icons/icon.svg',
+  '/icons/favicon.ico',
+  '/icons/apple-touch-icon.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
 ]
 
 self.addEventListener('install', (event) => {
