@@ -290,6 +290,34 @@ export function resetPasswordMail(params: {
   }
 }
 
+/** Balasan tiket dukungan: dikirim ke siswa, tidak ke seluruh staf. */
+export function supportReplyMail(params: {
+  to: string
+  name: string
+  brand: string
+  brandColor?: string
+  ticketSubject: string
+  body: string
+  url: string
+}) {
+  const safeBody = escapeHtml(params.body.trim()).replace(/\n/g, '<br />')
+  return {
+    to: params.to,
+    subject: `Balasan dukungan — ${params.ticketSubject} — ${params.brand}`,
+    html: layout({
+      brand: params.brand,
+      brandColor: params.brandColor,
+      heading: 'Tiket Anda dibalas',
+      intro: `Halo ${params.name}, tim dukungan ${params.brand} mengirim balasan untuk tiket “${params.ticketSubject}”.`,
+      bodyHtml: `<div style="margin-top:12px;padding:14px 16px;border-left:3px solid ${escapeHtml(params.brandColor ?? '#4338ca')};background:#f8fafc;border-radius:0 10px 10px 0;font-size:13px;line-height:1.6;color:#334155">${safeBody}</div>`,
+      ctaLabel: 'Lihat percakapan',
+      ctaHref: params.url,
+      footnote: 'Anda membalas email ini lewat halaman bantuan akun Anda.',
+    }),
+    text: `Halo ${params.name},\n\nBalasan untuk tiket "${params.ticketSubject}":\n\n${params.body.trim()}\n\nLihat percakapan: ${params.url}`,
+  }
+}
+
 /**
  * Dikirim saat akun dibuat otomatis dari guest checkout. Pengguna belum pernah
  * memilih kata sandi, jadi nadanya "buat", bukan "atur ulang".

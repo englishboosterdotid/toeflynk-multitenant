@@ -47,7 +47,7 @@ import { putObject, buildKey, validateUpload } from '../lib/storage'
 import { requireTenantAdmin } from '../middleware/auth'
 import type { AppEnv } from '../middleware/auth'
 import { recordPayout } from '../services/ledger'
-import { queueMail, resetPasswordMail } from '../services/mail'
+import { queueMail, resetPasswordMail, supportReplyMail } from '../services/mail'
 import { finalizeAttempt } from './student'
 
 export const resellerRoutes = new Hono<AppEnv>()
@@ -1190,6 +1190,27 @@ resellerRoutes.post('/support/:id/reply', async (c) => {
       href: `/${tenant.slug}/app/bantuan`,
     })
   })
+
+  const [student] = await db
+    .select({ name: users.name, email: users.email })
+    .from(users)
+    .where(eq(users.id, ticket.userId))
+    .limit(1)
+  if (student) {
+    queueMail(
+      supportReplyMail({
+        to: student.email,
+        name: student.name,
+        brand: tenant.name,
+        brandColor: (tenant.brandJson as any)?.primary,
+        ticketSubject: ticket.subject,
+        body: body.body.trim(),
+        url: `${config.publicBaseUrl}/${tenant.slug}/app/bantuan`,
+      }),
+      { tenantId: tenant.id },
+    )
+  }
+
   return c.json({ ok: true })
 })
 
@@ -1203,4 +1224,53 @@ resellerRoutes.patch('/support/:id', async (c) => {
     .returning()
   if (!ticket) return c.json({ error: 'Tiket tidak ditemukan' }, 404)
   return c.json({ ticket })
+})
+
+/* ---------------------------- notifikasi ---------------------------- */
+
+resellerRoutes.get('/notifications', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const rows = await db
+    .select()
+    .from(notifications)
+    .where(and(eq(notifications.tenantId, tenant.id), eq(notifications.userId, user.id)))
+    .orderBy(desc(notifications.createdAt))
+    .limit(50)
+  return c.json({
+    notifications: rows,
+    unread: rows.filter((row) => !row.readAt).length,
+  })
+})
+
+resellerRoutes.post('/notifications/read-all', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  await db
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(
+      and(
+        eq(notifications.tenantId, tenant.id),
+        eq(notifications.userId, user.id),
+        sql`${notifications.readAt} is null`,
+      ),
+    )
+  return c.json({ ok: true })
+})
+
+resellerRoutes.post('/notifications/:id/read', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  await db
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(
+      and(
+        eq(notifications.id, c.req.param('id')),
+        eq(notifications.tenantId, tenant.id),
+        eq(notifications.userId, user.id),
+      ),
+    )
+  return c.json({ ok: true })
 })

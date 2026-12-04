@@ -40,6 +40,7 @@ import { qrDataUrl, verifyUrl } from '../services/qr'
 import { buildAttempt } from '../services/randomizer'
 import { formatScore, scoreAttempt, type ScoringBand } from '../services/scoring'
 import { levelFor } from '../services/conversion'
+import { notifyTenantStaff } from '../services/notifications'
 import { VIOLATION_LABEL, isMajorViolation } from '../../shared/types'
 
 export const studentRoutes = new Hono<AppEnv>()
@@ -1106,6 +1107,16 @@ studentRoutes.post('/support', async (c) => {
       authorRole: 'student',
       body: body.message.trim(),
     })
+    await notifyTenantStaff(
+      tenant.id,
+      {
+        type: 'support_ticket',
+        title: 'Tiket dukungan baru',
+        body: `${body.subject.trim()} — ${body.message.trim()}`.slice(0, 200),
+        href: `/${tenant.slug}/admin/dukungan`,
+      },
+      tx,
+    )
     return [row]
   })
   return c.json({ ticket }, 201)
@@ -1157,6 +1168,12 @@ studentRoutes.post('/support/:id/reply', async (c) => {
     authorRole: 'student',
     body: body.body.trim(),
   })
+  await notifyTenantStaff(tenant.id, {
+    type: 'support_ticket',
+    title: 'Siswa membalas tiket',
+    body: `${ticket.subject} — ${body.body.trim()}`.slice(0, 200),
+    href: `/${tenant.slug}/admin/dukungan`,
+  })
   return c.json({ ok: true })
 })
 
@@ -1173,6 +1190,16 @@ studentRoutes.get('/notifications', async (c) => {
     notifications: rows,
     unread: rows.filter((row) => !row.readAt).length,
   })
+})
+
+studentRoutes.post('/notifications/read-all', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  await db
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(and(eq(notifications.tenantId, tenant.id), eq(notifications.userId, user.id), sql`${notifications.readAt} is null`))
+  return c.json({ ok: true })
 })
 
 studentRoutes.post('/notifications/:id/read', async (c) => {

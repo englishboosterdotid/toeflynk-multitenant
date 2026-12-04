@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { NavLink, Link } from 'react-router-dom'
 import { twMerge } from 'tailwind-merge'
 import { LanguageToggle } from '../components/LanguageToggle'
+import { NotificationBell } from '../components/NotificationBell'
 import { useAuth } from '../lib/auth'
 import { useI18n } from '../lib/i18n'
 import { initials } from '../lib/format'
@@ -22,6 +23,8 @@ export function AppShell({
   brandHref,
   children,
   accent = 'brand',
+  slug,
+  notificationScope,
 }: {
   nav: NavItem[]
   title: string
@@ -30,6 +33,8 @@ export function AppShell({
   brandHref: string
   children: React.ReactNode
   accent?: 'brand' | 'slate'
+  slug?: string
+  notificationScope?: 'admin' | 'student'
 }) {
   const { user, logout } = useAuth()
   const { t } = useI18n()
@@ -112,6 +117,7 @@ export function AppShell({
             <h1 className="truncate text-base font-bold text-ink-900">{title}</h1>
             {subtitle ? <p className="truncate text-xs text-ink-500">{subtitle}</p> : null}
           </div>
+          {slug && notificationScope ? <NotificationBell slug={slug} scope={notificationScope} /> : null}
           <LanguageToggle />
         </header>
 

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { BookOpen, LayoutDashboard, LifeBuoy } from 'lucide-react'
 import { NavLink, Link } from 'react-router-dom'
 import { LanguageToggle } from '../components/LanguageToggle'
+import { NotificationBell } from '../components/NotificationBell'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useI18n } from '../lib/i18n'
@@ -65,6 +66,7 @@ export function StudentShell({
           </nav>
 
           <div className="flex items-center gap-2">
+            <NotificationBell slug={slug} scope="student" />
             <LanguageToggle />
             <div className="hidden items-center gap-2 sm:flex">
               <span className="grid h-8 w-8 place-items-center rounded-lg bg-ink-100 text-xs font-bold text-ink-600">

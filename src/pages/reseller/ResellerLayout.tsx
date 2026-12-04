@@ -49,7 +49,15 @@ export function ResellerLayout({
   ]
 
   return (
-    <AppShell nav={nav} title={title} subtitle={subtitle} brand={title.split('·')[0] || 'Reseller'} brandHref={`/${slug}`}>
+    <AppShell
+      nav={nav}
+      title={title}
+      subtitle={subtitle}
+      brand={title.split('·')[0] || 'Reseller'}
+      brandHref={`/${slug}`}
+      slug={slug}
+      notificationScope="admin"
+    >
       {children}
     </AppShell>
   )
