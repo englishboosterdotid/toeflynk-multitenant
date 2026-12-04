@@ -11,6 +11,7 @@ export type AppEnv = {
     user: User | null
     tenant: Tenant | null
     membership: { role: TenantRole } | null
+    apiKey: { id: string; tenantId: string; scopes: string[] } | null
   }
 }
 

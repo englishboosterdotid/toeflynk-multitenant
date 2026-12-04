@@ -853,6 +853,119 @@ export const mailLog = pgTable(
   }),
 )
 
+
+/* ------------------------------------------------------------------ */
+/* Integrasi & CRM                                                     */
+/* ------------------------------------------------------------------ */
+
+export const apiKeys = pgTable(
+  'api_keys',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    name: text('name').notNull(),
+    prefix: text('prefix').notNull(),
+    keyHash: text('key_hash').notNull(),
+    scopesJson: jsonb('scopes_json').$type<string[]>().notNull().default([]),
+    lastUsedAt: ts('last_used_at'),
+    revokedAt: ts('revoked_at'),
+    createdAt: created,
+  },
+  (t) => ({
+    hashIdx: uniqueIndex('api_keys_hash_idx').on(t.keyHash),
+    tenantIdx: index('api_keys_tenant_idx').on(t.tenantId),
+  }),
+)
+
+export const webhookEndpoints = pgTable(
+  'webhook_endpoints',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    url: text('url').notNull(),
+    secret: text('secret').notNull(),
+    eventsJson: jsonb('events_json').$type<string[]>().notNull().default([]),
+    status: text('status').$type<'active' | 'disabled'>().notNull().default('active'),
+    createdAt: created,
+  },
+  (t) => ({
+    tenantIdx: index('webhook_endpoints_tenant_idx').on(t.tenantId, t.status),
+  }),
+)
+
+export const webhookDeliveries = pgTable(
+  'webhook_deliveries',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    endpointId: text('endpoint_id').notNull(),
+    event: text('event').notNull(),
+    payloadJson: jsonb('payload_json').$type<Record<string, any>>().notNull(),
+    success: boolean('success').notNull().default(false),
+    responseStatus: integer('response_status'),
+    attempts: integer('attempts').notNull().default(1),
+    lastError: text('last_error'),
+    deliveredAt: ts('delivered_at'),
+    nextAttemptAt: ts('next_attempt_at'),
+    createdAt: created,
+  },
+  (t) => ({
+    retryIdx: index('webhook_deliveries_retry_idx').on(t.success, t.nextAttemptAt),
+    endpointIdx: index('webhook_deliveries_endpoint_idx').on(t.endpointId, t.createdAt),
+  }),
+)
+
+export const supportTickets = pgTable(
+  'support_tickets',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    userId: text('user_id').notNull(),
+    subject: text('subject').notNull(),
+    category: text('category').notNull().default('umum'),
+    status: text('status').$type<'open' | 'answered' | 'closed'>().notNull().default('open'),
+    createdAt: created,
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => ({
+    tenantIdx: index('support_tickets_tenant_idx').on(t.tenantId, t.status),
+    userIdx: index('support_tickets_user_idx').on(t.userId),
+  }),
+)
+
+export const supportMessages = pgTable(
+  'support_messages',
+  {
+    id: text('id').primaryKey(),
+    ticketId: text('ticket_id').notNull(),
+    authorId: text('author_id').notNull(),
+    authorRole: text('author_role').$type<'student' | 'staff' | 'superadmin'>().notNull(),
+    body: text('body').notNull(),
+    createdAt: created,
+  },
+  (t) => ({
+    ticketIdx: index('support_messages_ticket_idx').on(t.ticketId, t.createdAt),
+  }),
+)
+
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    userId: text('user_id').notNull(),
+    type: text('type').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    href: text('href'),
+    readAt: ts('read_at'),
+    createdAt: created,
+  },
+  (t) => ({
+    userIdx: index('notifications_user_idx').on(t.userId, t.readAt, t.createdAt),
+  }),
+)
+
 export type User = typeof users.$inferSelect
 export type Tenant = typeof tenants.$inferSelect
 export type Exam = typeof exams.$inferSelect

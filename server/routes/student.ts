@@ -11,6 +11,9 @@ import {
   attemptViolations,
   attemptEvents,
   certificates,
+  notifications,
+  supportMessages,
+  supportTickets,
   entitlements,
   examTemplates,
   exams,
@@ -1059,3 +1062,125 @@ async function resultPayload(attemptId: string) {
       : null,
   }
 }
+
+/* ------------------------------ dukungan ------------------------------ */
+
+studentRoutes.get('/support', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const rows = await db
+    .select()
+    .from(supportTickets)
+    .where(and(eq(supportTickets.tenantId, tenant.id), eq(supportTickets.userId, user.id)))
+    .orderBy(desc(supportTickets.updatedAt))
+    .limit(50)
+  return c.json({ tickets: rows })
+})
+
+studentRoutes.post('/support', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const body = z
+    .object({
+      subject: z.string().min(3).max(160),
+      category: z.enum(['umum', 'pembayaran', 'ujian', 'sertifikat']).default('umum'),
+      message: z.string().min(3).max(4000),
+    })
+    .parse(await c.req.json())
+
+  const [ticket] = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(supportTickets)
+      .values({
+        id: newId('tkt'),
+        tenantId: tenant.id,
+        userId: user.id,
+        subject: body.subject.trim(),
+        category: body.category,
+      })
+      .returning()
+    await tx.insert(supportMessages).values({
+      id: newId('msg'),
+      ticketId: row.id,
+      authorId: user.id,
+      authorRole: 'student',
+      body: body.message.trim(),
+    })
+    return [row]
+  })
+  return c.json({ ticket }, 201)
+})
+
+studentRoutes.get('/support/:id', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const [ticket] = await db
+    .select()
+    .from(supportTickets)
+    .where(
+      and(
+        eq(supportTickets.id, c.req.param('id')),
+        eq(supportTickets.tenantId, tenant.id),
+        eq(supportTickets.userId, user.id),
+      ),
+    )
+    .limit(1)
+  if (!ticket) return c.json({ error: 'Tiket tidak ditemukan' }, 404)
+  const messages = await db
+    .select()
+    .from(supportMessages)
+    .where(eq(supportMessages.ticketId, ticket.id))
+    .orderBy(asc(supportMessages.createdAt))
+  return c.json({ ticket, messages })
+})
+
+studentRoutes.post('/support/:id/reply', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const body = z.object({ body: z.string().min(1).max(4000) }).parse(await c.req.json())
+  const [ticket] = await db
+    .select()
+    .from(supportTickets)
+    .where(
+      and(
+        eq(supportTickets.id, c.req.param('id')),
+        eq(supportTickets.tenantId, tenant.id),
+        eq(supportTickets.userId, user.id),
+      ),
+    )
+    .limit(1)
+  if (!ticket) return c.json({ error: 'Tiket tidak ditemukan' }, 404)
+  await db.insert(supportMessages).values({
+    id: newId('msg'),
+    ticketId: ticket.id,
+    authorId: user.id,
+    authorRole: 'student',
+    body: body.body.trim(),
+  })
+  return c.json({ ok: true })
+})
+
+studentRoutes.get('/notifications', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const rows = await db
+    .select()
+    .from(notifications)
+    .where(and(eq(notifications.tenantId, tenant.id), eq(notifications.userId, user.id)))
+    .orderBy(desc(notifications.createdAt))
+    .limit(50)
+  return c.json({
+    notifications: rows,
+    unread: rows.filter((row) => !row.readAt).length,
+  })
+})
+
+studentRoutes.post('/notifications/:id/read', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  await db
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(and(eq(notifications.id, c.req.param('id')), eq(notifications.tenantId, tenant.id), eq(notifications.userId, user.id)))
+  return c.json({ ok: true })
+})

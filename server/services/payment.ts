@@ -1,12 +1,13 @@
 import { and, eq, ne } from 'drizzle-orm'
 import { config } from '../config'
 import { db } from '../db/client'
-import { entitlements, orders, packages, payments, tenants, users } from '../db/schema'
+import { entitlements, notifications, orders, packages, payments, tenants, users } from '../db/schema'
 import { newId } from '../lib/ids'
 import { midtransEventId, midtransSignature } from '../lib/midtrans'
 import { mapTransactionStatus } from '../lib/payment-status'
 import { creditAffiliate } from './affiliate'
 import { recordSale } from './ledger'
+import { triggerWebhooks } from './webhooks-out'
 import { orderReceiptMail, queueMail } from './mail'
 
 export interface ChargeInput {
@@ -372,6 +373,16 @@ export async function fulfillOrder(orderId: string) {
       method: order.provider,
     })
 
+    await tx.insert(notifications).values({
+      id: newId('ntf'),
+      tenantId: order.tenantId,
+      userId: order.userId,
+      type: 'order_paid',
+      title: 'Pembayaran diterima',
+      body: `${pkg.name} sudah aktif. Selamat mengerjakan simulasi.`,
+      href: null,
+    })
+
     return true
   })
 
@@ -392,6 +403,14 @@ export async function fulfillOrder(orderId: string) {
       netIdr: order.resellerNetIdr,
     })
   }
+
+  // Webhook tenant tidak boleh menggagalkan fulfillment yang sudah commit.
+  void triggerWebhooks(order.tenantId, 'order.paid', {
+    orderId: order.id,
+    invoiceNo: order.invoiceNo,
+    amountIdr: order.amountIdr,
+    paidAt: now.toISOString(),
+  }).catch(() => {})
 
   // Struk dikirim setelah transaksi commit — kegagalan email tidak membatalkan pesanan.
   const [buyer] = await db
@@ -418,6 +437,7 @@ export async function fulfillOrder(orderId: string) {
         attempts: pkg.attemptLimit,
         expiresAt: expiresAt.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }),
         url: `${config.publicBaseUrl}/${tenant.slug}/app`,
+        statusUrl: `${config.publicBaseUrl}/${tenant.slug}/status-pesanan?invoice=${encodeURIComponent(order.invoiceNo)}&email=${encodeURIComponent(buyer.email)}`,
       }),
       { tenantId: order.tenantId },
     )

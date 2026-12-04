@@ -259,7 +259,14 @@ function infoRow(label: string, value: string) {
 
 /* ---------------------------- template jadi ---------------------------- */
 
-export function resetPasswordMail(params: { to: string; name: string; url: string; brand: string; brandColor?: string }) {
+export function resetPasswordMail(params: {
+  to: string
+  name: string
+  url: string
+  brand: string
+  brandColor?: string
+  statusUrl?: string
+}) {
   return {
     to: params.to,
     subject: `Atur ulang kata sandi — ${params.brand}`,
@@ -268,12 +275,18 @@ export function resetPasswordMail(params: { to: string; name: string; url: strin
       brandColor: params.brandColor,
       heading: 'Atur ulang kata sandi',
       intro: `Halo ${params.name}, kami menerima permintaan untuk mengatur ulang kata sandi akun Anda. Tautan ini berlaku 60 menit.`,
-      bodyHtml: `<p style="margin:0;font-size:13px;color:#64748b">Jika Anda tidak meminta ini, abaikan email ini — kata sandi Anda tidak berubah.</p>`,
+      bodyHtml: `<p style="margin:0;font-size:13px;color:#64748b">Jika Anda tidak meminta ini, abaikan email ini — kata sandi Anda tidak berubah.</p>${
+        params.statusUrl
+          ? `<p style="margin:14px 0 0;font-size:12px;color:#64748b">Cek status pesanan kapan saja: <a href="${escapeHtml(params.statusUrl)}" style="color:${escapeHtml(params.brandColor ?? '#4338ca')}">${escapeHtml(params.statusUrl)}</a></p>`
+          : ''
+      }`,
       ctaLabel: 'Buat kata sandi baru',
       ctaHref: params.url,
       footnote: 'Demi keamanan, jangan bagikan tautan ini ke siapa pun.',
     }),
-    text: `Halo ${params.name},\n\nAtur ulang kata sandi Anda (berlaku 60 menit):\n${params.url}\n\nAbaikan email ini jika Anda tidak memintanya.`,
+    text: `Halo ${params.name},\n\nAtur ulang kata sandi Anda (berlaku 60 menit):\n${params.url}\n\nAbaikan email ini jika Anda tidak memintanya.${
+      params.statusUrl ? `\n\nCek status pesanan: ${params.statusUrl}` : ''
+    }`,
   }
 }
 
@@ -288,6 +301,7 @@ export function setPasswordMail(params: {
   brand: string
   brandColor?: string
   packageName?: string
+  statusUrl?: string
 }) {
   const intro = params.packageName
     ? `Halo ${params.name}, pesanan ${params.packageName} sudah kami terima. Untuk membuka akses simulasi dan melihat hasil ujian, buat kata sandi akun Anda terlebih dahulu. Tautan ini berlaku 60 menit.`
@@ -301,12 +315,18 @@ export function setPasswordMail(params: {
       brandColor: params.brandColor,
       heading: 'Satu langkah lagi',
       intro,
-      bodyHtml: `<p style="margin:0;font-size:13px;color:#64748b">Sudah punya kata sandi di ${escapeHtml(params.brand)}? Abaikan email ini dan masuk seperti biasa.</p>`,
+      bodyHtml: `<p style="margin:0;font-size:13px;color:#64748b">Sudah punya kata sandi di ${escapeHtml(params.brand)}? Abaikan email ini dan masuk seperti biasa.</p>${
+        params.statusUrl
+          ? `<p style="margin:14px 0 0;font-size:12px;color:#64748b">Cek status pesanan kapan saja: <a href="${escapeHtml(params.statusUrl)}" style="color:${escapeHtml(params.brandColor ?? '#4338ca')}">${escapeHtml(params.statusUrl)}</a></p>`
+          : ''
+      }`,
       ctaLabel: 'Buat kata sandi',
       ctaHref: params.url,
       footnote: 'Demi keamanan, jangan bagikan tautan ini ke siapa pun.',
     }),
-    text: `Halo ${params.name},\n\n${intro}\n\nBuat kata sandi: ${params.url}\n\nSudah punya kata sandi? Abaikan email ini.`,
+    text: `Halo ${params.name},\n\n${intro}\n\nBuat kata sandi: ${params.url}\n\nSudah punya kata sandi? Abaikan email ini.${
+      params.statusUrl ? `\n\nCek status pesanan: ${params.statusUrl}` : ''
+    }`,
   }
 }
 
@@ -336,6 +356,7 @@ export function orderReceiptMail(params: {
   attempts: number
   expiresAt: string
   url: string
+  statusUrl?: string
 }) {
   const rows = [
     infoRow('Nomor invoice', params.invoiceNo),
@@ -353,11 +374,17 @@ export function orderReceiptMail(params: {
       brandColor: params.brandColor,
       heading: 'Pembayaran diterima',
       intro: `Halo ${params.name}, pembayaran Anda sudah kami terima dan paket sudah aktif.`,
-      bodyHtml: `<table style="width:100%;border-collapse:collapse;margin-top:8px">${rows}</table>`,
+      bodyHtml: `<table style="width:100%;border-collapse:collapse;margin-top:8px">${rows}</table>${
+        params.statusUrl
+          ? `<p style="margin:14px 0 0;font-size:12px;color:#64748b">Cek status pesanan kapan saja: <a href="${escapeHtml(params.statusUrl)}" style="color:${escapeHtml(params.brandColor ?? '#4338ca')}">${escapeHtml(params.statusUrl)}</a></p>`
+          : ''
+      }`,
       ctaLabel: 'Mulai ujian',
       ctaHref: params.url,
     }),
-    text: `Halo ${params.name},\n\nPembayaran diterima.\n${params.invoiceNo} — ${params.packageName}\nTotal: ${params.amountLabel}\nBerlaku sampai: ${params.expiresAt}\n\n${params.url}`,
+    text: `Halo ${params.name},\n\nPembayaran diterima.\n${params.invoiceNo} — ${params.packageName}\nTotal: ${params.amountLabel}\nBerlaku sampai: ${params.expiresAt}\n\n${params.url}${
+      params.statusUrl ? `\n\nCek status pesanan: ${params.statusUrl}` : ''
+    }`,
   }
 }
 

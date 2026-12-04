@@ -10,9 +10,10 @@ import { clientIp } from '../lib/session'
 import { newId, newToken } from '../lib/ids'
 import { hashPassword } from '../lib/password'
 import type { AppEnv } from '../middleware/auth'
-import { rateLimit } from '../middleware/rate-limit'
-import { queueMail, setPasswordMail } from '../services/mail'
+import { emailIdentity, rateLimit } from '../middleware/rate-limit'
+import { queueMail, resetPasswordMail, setPasswordMail } from '../services/mail'
 import { createCharge, getProvider } from '../services/payment'
+import { reconcileOrder } from '../services/reconcile'
 import { PromoClaimError, claimPromo, normalizeCode, previewPromo } from '../services/promo'
 
 /**
@@ -31,6 +32,13 @@ export const checkoutRoutes = new Hono<AppEnv>()
 checkoutRoutes.use('/guest', rateLimit({ kind: 'PAYMENT', scope: 'checkout:guest' }))
 checkoutRoutes.use('/promo', rateLimit({ kind: 'PAYMENT', scope: 'checkout:promo' }))
 checkoutRoutes.use('/affiliate', rateLimit({ kind: 'DEFAULT', scope: 'checkout:affiliate' }))
+// Status dan kirim ulang akses diproteksi pasangan invoice+email, jadi pakai
+// limit auth (lebih ketat) dan juga membatasi per-email, bukan hanya per-IP.
+checkoutRoutes.use(
+  '/status',
+  rateLimit({ kind: 'AUTH', scope: 'checkout:status', identity: (c) => c.req.query('email') }),
+)
+checkoutRoutes.use('/resend-access', rateLimit({ kind: 'AUTH', scope: 'checkout:resend', identity: emailIdentity }))
 
 const guestSchema = z.object({
   packageId: z.string().min(3),
@@ -101,6 +109,126 @@ checkoutRoutes.get('/promo/:code', async (c) => {
     discountIdr: check.discountIdr,
     totalIdr: pkg.priceIdr - check.discountIdr,
   })
+})
+
+/**
+ * Cek status pesanan tanpa login. Invoice + email yang sama dengan form
+ * checkout dipakai sebagai kunci; tidak ada data tenant lain yang bisa bocor
+ * karena query selalu dibatasi `tenant.id` dari slug.
+ */
+checkoutRoutes.get('/status', async (c) => {
+  const tenant = c.get('tenant')!
+  const invoiceNo = (c.req.query('invoice') ?? '').trim().toUpperCase()
+  const email = (c.req.query('email') ?? '').trim().toLowerCase()
+
+  if (!invoiceNo || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    return c.json({ error: 'Nomor pesanan dan email wajib diisi.' }, 400)
+  }
+
+  const load = () =>
+    db
+      .select({
+        order: orders,
+        pkg: { id: packages.id, name: packages.name, examType: packages.examType },
+        user: { id: users.id, name: users.name, status: users.status },
+      })
+      .from(orders)
+      .innerJoin(users, eq(users.id, orders.userId))
+      .innerJoin(packages, eq(packages.id, orders.packageId))
+      .where(
+        and(
+          eq(orders.tenantId, tenant.id),
+          eq(orders.invoiceNo, invoiceNo),
+          eq(users.email, email),
+        ),
+      )
+      .limit(1)
+
+  let row = (await load())[0]
+  if (!row) return c.json({ error: 'Pesanan tidak ditemukan. Periksa nomor dan email Anda.' }, 404)
+
+  // Tombol "perbarui status" sengaja eksplisit: rekonsiliasi ke Midtrans bisa
+  // memakan waktu beberapa detik, jadi tidak dilakukan pada setiap render.
+  if (c.req.query('refresh') === '1' && row.order.status === 'pending') {
+    await reconcileOrder(row.order.id).catch(() => undefined)
+    row = (await load())[0] ?? row
+  }
+
+  const paid = row.order.status === 'paid' || row.order.status === 'fulfilled'
+
+  return c.json({
+    tenant: {
+      slug: tenant.slug,
+      name: tenant.name,
+      logoUrl: tenant.logoUrl,
+      brand: tenant.brandJson,
+    },
+    order: {
+      id: row.order.id,
+      invoiceNo: row.order.invoiceNo,
+      status: row.order.status,
+      isPaid: paid,
+      packageName: row.pkg.name,
+      examType: row.pkg.examType,
+      amountIdr: row.order.amountIdr,
+      discountIdr: row.order.discountIdr,
+      createdAt: row.order.createdAt,
+      paidAt: row.order.paidAt,
+      expiresAt: row.order.expiresAt,
+      instructions: row.order.instructions,
+    },
+    accessUrl: `/${tenant.slug}/masuk`,
+  })
+})
+
+/**
+ * Kirim ulang tautan akses. Selalu menjawab sukses agar endpoint ini tidak
+ * dipakai untuk menebak email/invoice yang terdaftar.
+ */
+checkoutRoutes.post('/resend-access', async (c) => {
+  const tenant = c.get('tenant')!
+  const body = z
+    .object({ invoiceNo: z.string().min(6).max(40), email: z.string().email().max(160) })
+    .parse(await c.req.json())
+  const email = body.email.toLowerCase().trim()
+  const invoiceNo = body.invoiceNo.trim().toUpperCase()
+
+  const [row] = await db
+    .select({ user: { id: users.id, name: users.name, status: users.status } })
+    .from(orders)
+    .innerJoin(users, eq(users.id, orders.userId))
+    .where(
+      and(
+        eq(orders.tenantId, tenant.id),
+        eq(orders.invoiceNo, invoiceNo),
+        eq(users.email, email),
+      ),
+    )
+    .limit(1)
+
+  if (row && row.user.status === 'active') {
+    const token = newToken()
+    await db.insert(passwordResets).values({
+      id: newId('rst'),
+      userId: row.user.id,
+      tokenHash: sha256(token),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    })
+
+    queueMail(
+      resetPasswordMail({
+        to: email,
+        name: row.user.name,
+        url: `${config.publicBaseUrl}/reset?token=${encodeURIComponent(token)}`,
+        brand: tenant.name,
+        brandColor: (tenant.brandJson as any)?.primary,
+        statusUrl: `${config.publicBaseUrl}/${tenant.slug}/status-pesanan?invoice=${encodeURIComponent(invoiceNo)}&email=${encodeURIComponent(email)}`,
+      }),
+      { tenantId: tenant.id },
+    )
+  }
+
+  return c.json({ ok: true, message: 'Jika pesanan ditemukan, tautan akses dikirim ke email Anda.' })
 })
 
 /** Ringkasan paket untuk halaman checkout — publik, tanpa data sensitif. */
@@ -288,6 +416,7 @@ checkoutRoutes.post('/guest', async (c) => {
         brand: tenant.name,
         brandColor: (tenant.brandJson as any)?.primary,
         packageName: pkg.name,
+        statusUrl: `${config.publicBaseUrl}/${tenant.slug}/status-pesanan?invoice=${encodeURIComponent(invoiceNo)}&email=${encodeURIComponent(email)}`,
       }),
       { tenantId: tenant.id },
     )

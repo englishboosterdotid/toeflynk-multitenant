@@ -6,10 +6,12 @@ import {
   Globe,
   GraduationCap,
   LayoutDashboard,
+  LifeBuoy,
   Package,
   Settings,
   TicketPercent,
   UsersRound,
+  Webhook,
   Users,
   Wallet,
 } from 'lucide-react'
@@ -40,6 +42,8 @@ export function ResellerLayout({
     { to: `${base}/saldo`, label: t('nav.ledger'), icon: <Wallet size={17} /> },
     { to: `${base}/attempt`, label: t('reseller.attempts'), icon: <BarChart3 size={17} /> },
     { to: `${base}/sertifikat`, label: t('reseller.certificates'), icon: <FileBadge size={17} /> },
+    { to: `${base}/integrasi`, label: 'Integrasi API', icon: <Webhook size={17} /> },
+    { to: `${base}/dukungan`, label: 'Dukungan', icon: <LifeBuoy size={17} /> },
     { to: `${base}/website`, label: t('nav.builder'), icon: <Globe size={17} /> },
     { to: `${base}/pengaturan`, label: t('nav.settings'), icon: <Settings size={17} /> },
   ]

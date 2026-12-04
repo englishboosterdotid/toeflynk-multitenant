@@ -9,17 +9,21 @@ import { ForgotPassword, ResetPassword } from './pages/auth/PasswordPages'
 import Landing from './pages/platform/Landing'
 import TenantSite from './pages/public/TenantSite'
 import CheckoutPage from './pages/public/CheckoutPage'
+import OrderStatusPage from './pages/public/OrderStatusPage'
 import StudentDashboard from './pages/student/StudentDashboard'
 import StudentHistory from './pages/student/StudentHistory'
 import ExamRunner from './pages/student/ExamRunner'
 import ResultPage from './pages/student/ResultPage'
 import ReviewPage from './pages/student/ReviewPage'
 import CertificatePage from './pages/student/CertificatePage'
+import StudentSupport from './pages/student/SupportPage'
 import ResellerOverview from './pages/reseller/Overview'
 import ResellerExams from './pages/reseller/Exams'
 import ResellerPackages from './pages/reseller/Packages'
 import ResellerPromos from './pages/reseller/Promos'
 import ResellerAffiliates from './pages/reseller/Affiliates'
+import ResellerIntegrations from './pages/reseller/Integrations'
+import ResellerSupport from './pages/reseller/Support'
 import ResellerStudents from './pages/reseller/Students'
 import ResellerOrders from './pages/reseller/Orders'
 import ResellerLedger from './pages/reseller/Ledger'
@@ -231,6 +235,7 @@ export default function App() {
         <Route path="/:slug/masuk" element={<TenantAuth mode="login" />} />
         <Route path="/:slug/daftar" element={<TenantAuth mode="register" />} />
         <Route path="/:slug/checkout" element={<CheckoutPage />} />
+        <Route path="/:slug/status-pesanan" element={<OrderStatusPage />} />
         <Route path="/:slug/lupa" element={<ForgotPassword />} />
 
         <Route
@@ -278,6 +283,14 @@ export default function App() {
           element={
             <RequireStudent>
               <CertificatePage />
+            </RequireStudent>
+          }
+        />
+        <Route
+          path="/:slug/app/bantuan"
+          element={
+            <RequireStudent>
+              <StudentSupport />
             </RequireStudent>
           }
         />
@@ -359,6 +372,22 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerCertificates />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/integrasi"
+          element={
+            <RequireStaff>
+              <ResellerIntegrations />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/dukungan"
+          element={
+            <RequireStaff>
+              <ResellerSupport />
             </RequireStaff>
           }
         />

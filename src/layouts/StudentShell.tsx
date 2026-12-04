@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, LayoutDashboard } from 'lucide-react'
+import { BookOpen, LayoutDashboard, LifeBuoy } from 'lucide-react'
 import { NavLink, Link } from 'react-router-dom'
 import { LanguageToggle } from '../components/LanguageToggle'
 import { api } from '../lib/api'
@@ -53,6 +53,14 @@ export function StudentShell({
               }
             >
               <BookOpen size={15} /> {t('nav.history')}
+            </NavLink>
+            <NavLink
+              to={`/${slug}/app/bantuan`}
+              className={({ isActive }) =>
+                `flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${isActive ? 'bg-brand-50 text-brand-700' : 'text-ink-500 hover:bg-ink-50'}`
+              }
+            >
+              <LifeBuoy size={15} /> Bantuan
             </NavLink>
           </nav>
 

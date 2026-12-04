@@ -13,6 +13,7 @@ import { attachSession, resolveMembership, resolveTenant } from './middleware/au
 import type { AppEnv } from './middleware/auth'
 import { errorHandler, notFound } from './middleware/error'
 import { authRoutes } from './routes/auth'
+import { integrationRoutes } from './routes/integrations'
 import { checkoutRoutes } from './routes/checkout'
 import { publicRoutes, verifyPageRoutes } from './routes/public'
 import { resellerRoutes } from './routes/reseller'
@@ -53,6 +54,7 @@ app.route('/api/webhooks', webhookRoutes)
 app.use('/api/t/:slug/*', resolveTenant, resolveMembership)
 
 app.route('/api/admin', superRoutes)
+app.route('/api/integrations/v1', integrationRoutes)
 app.route('/api/t/:slug/checkout', checkoutRoutes)
 app.route('/api/t/:slug/admin', resellerRoutes)
 app.route('/api/t/:slug/student', studentRoutes)

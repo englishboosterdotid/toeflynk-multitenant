@@ -6,6 +6,7 @@ import { runMigrations } from './db/migrate'
 import { sweepExpiredOrders, sweepExpiredSubscriptions } from './services/maintenance'
 import { purgeSentMails, retryFailedMails } from './services/mail'
 import { deactivateExpiredSubscriptions, ensureTiers } from './services/tiers'
+import { retryFailedWebhooks } from './services/webhooks-out'
 
 await runMigrations()
 await ensureTiers()
@@ -45,12 +46,23 @@ const mailWorker = setInterval(() => {
 }, 60_000)
 mailWorker.unref()
 
+/** Coba ulang webhook tenant yang gagal. */
+const webhookWorker = setInterval(() => {
+  retryFailedWebhooks()
+    .then((count) => {
+      if (count > 0) console.log(`✓ ${count} webhook dicoba ulang`)
+    })
+    .catch((error) => console.error('✗ worker webhook gagal:', error))
+}, 60_000)
+webhookWorker.unref()
+
 // Tautan reset kata sandi ada di isi email — buang baris lama yang sudah terkirim.
 void purgeSentMails().catch((error) => console.error('✗ purge email gagal:', error))
 
 const shutdown = async () => {
   clearInterval(sweep)
   clearInterval(mailWorker)
+  clearInterval(webhookWorker)
   server.close()
   await sql.end({ timeout: 5 })
   process.exit(0)

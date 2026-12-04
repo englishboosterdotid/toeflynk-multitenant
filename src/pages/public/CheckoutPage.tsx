@@ -455,6 +455,14 @@ function PaymentPanel({
           <Link to={`/${slug}`} className="btn-ghost">
             Kembali ke beranda
           </Link>
+          {order ? (
+            <Link
+              to={`/${slug}/status-pesanan?invoice=${encodeURIComponent(order.order.invoiceNo)}&email=${encodeURIComponent(order.email)}`}
+              className="btn-ghost"
+            >
+              Cek status pesanan
+            </Link>
+          ) : null}
         </div>
         {order?.createdAccount ? (
           <p className="mt-4 text-[11px] text-ink-400">

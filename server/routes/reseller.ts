@@ -3,11 +3,13 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { defaultSiteDocument } from '../../shared/blocks'
 import { VIOLATION_LABEL } from '../../shared/types'
+import { config } from '../config'
 import { db } from '../db/client'
 import {
   affiliateClicks,
   affiliateConversions,
   affiliates,
+  apiKeys,
   answers as answersTable,
   attemptGroups,
   attemptItems,
@@ -26,17 +28,26 @@ import {
   questionBank,
   siteDocuments,
   siteRevisions,
+  notifications,
+  passwordResets,
+  supportMessages,
+  supportTickets,
   tenantMembers,
   tenants,
   users,
+  webhookDeliveries,
+  webhookEndpoints,
 } from '../db/schema'
-import { newId } from '../lib/ids'
+import { sha256 } from '../lib/crypto'
+import { newId, newToken } from '../lib/ids'
 import { normalizeAffiliateCode } from '../services/affiliate'
+import { triggerWebhooks } from '../services/webhooks-out'
 import { TIER_LABEL, TIER_LIMITS, activeTier, assertFeature, canCreatePackage, tenantWithTier } from '../services/tiers'
 import { putObject, buildKey, validateUpload } from '../lib/storage'
 import { requireTenantAdmin } from '../middleware/auth'
 import type { AppEnv } from '../middleware/auth'
 import { recordPayout } from '../services/ledger'
+import { queueMail, resetPasswordMail } from '../services/mail'
 import { finalizeAttempt } from './student'
 
 export const resellerRoutes = new Hono<AppEnv>()
@@ -363,6 +374,42 @@ resellerRoutes.get('/orders', async (c) => {
       studentEmail: user.email,
     })),
   })
+})
+
+/** Staf tenant bisa mengirim ulang tautan akses dari meja bantuan. */
+resellerRoutes.post('/orders/:id/resend-access', async (c) => {
+  const tenant = tenantOf(c)
+  const [row] = await db
+    .select({ order: orders, pkg: packages, user: users })
+    .from(orders)
+    .innerJoin(packages, eq(packages.id, orders.packageId))
+    .innerJoin(users, eq(users.id, orders.userId))
+    .where(and(eq(orders.tenantId, tenant.id), eq(orders.id, c.req.param('id'))))
+    .limit(1)
+  if (!row) return c.json({ error: 'Pesanan tidak ditemukan' }, 404)
+
+  if (row.user.status === 'active') {
+    const token = newToken()
+    await db.insert(passwordResets).values({
+      id: newId('rst'),
+      userId: row.user.id,
+      tokenHash: sha256(token),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    })
+    queueMail(
+      resetPasswordMail({
+        to: row.user.email,
+        name: row.user.name,
+        url: `${config.publicBaseUrl}/reset?token=${encodeURIComponent(token)}`,
+        brand: tenant.name,
+        brandColor: (tenant.brandJson as any)?.primary,
+        statusUrl: `${config.publicBaseUrl}/${tenant.slug}/status-pesanan?invoice=${encodeURIComponent(row.order.invoiceNo)}&email=${encodeURIComponent(row.user.email)}`,
+      }),
+      { tenantId: tenant.id },
+    )
+  }
+
+  return c.json({ ok: true, message: 'Tautan akses dikirim ke email siswa.' })
 })
 
 resellerRoutes.get('/ledger', async (c) => {
@@ -898,4 +945,262 @@ resellerRoutes.get('/subscription', async (c) => {
       packages: Number.isFinite(TIER_LIMITS[tier].packages) ? TIER_LIMITS[tier].packages : -1,
     },
   })
+})
+
+/* ------------------------------ integrasi ------------------------------ */
+
+const API_SCOPES = ['orders:read', 'attempts:read', 'packages:read', 'students:read', '*'] as const
+const WEBHOOK_EVENTS = ['order.paid', 'attempt.flagged', 'certificate.issued', '*'] as const
+
+resellerRoutes.get('/api-keys', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select({
+      id: apiKeys.id,
+      name: apiKeys.name,
+      prefix: apiKeys.prefix,
+      scopesJson: apiKeys.scopesJson,
+      lastUsedAt: apiKeys.lastUsedAt,
+      revokedAt: apiKeys.revokedAt,
+      createdAt: apiKeys.createdAt,
+    })
+    .from(apiKeys)
+    .where(eq(apiKeys.tenantId, tenant.id))
+    .orderBy(desc(apiKeys.createdAt))
+  return c.json({ keys: rows })
+})
+
+resellerRoutes.post('/api-keys', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z
+    .object({ name: z.string().min(2).max(80), scopes: z.array(z.enum(API_SCOPES)).min(1) })
+    .parse(await c.req.json())
+  const token = `tk_${newToken()}`
+  const [row] = await db
+    .insert(apiKeys)
+    .values({
+      id: newId('key'),
+      tenantId: tenant.id,
+      name: body.name,
+      prefix: token.slice(0, 12),
+      keyHash: sha256(token),
+      scopesJson: [...body.scopes],
+    })
+    .returning({ id: apiKeys.id, name: apiKeys.name, prefix: apiKeys.prefix, scopesJson: apiKeys.scopesJson })
+  // Key mentah hanya ditampilkan sekali — setelah ini hanya hash yang tersimpan.
+  return c.json({ key: row, token }, 201)
+})
+
+resellerRoutes.delete('/api-keys/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const [row] = await db
+    .update(apiKeys)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(apiKeys.id, c.req.param('id')), eq(apiKeys.tenantId, tenant.id)))
+    .returning({ id: apiKeys.id })
+  if (!row) return c.json({ error: 'API key tidak ditemukan' }, 404)
+  return c.json({ ok: true })
+})
+
+resellerRoutes.get('/webhooks', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select()
+    .from(webhookEndpoints)
+    .where(eq(webhookEndpoints.tenantId, tenant.id))
+    .orderBy(desc(webhookEndpoints.createdAt))
+  const stats = await db
+    .select({
+      endpointId: webhookDeliveries.endpointId,
+      total: sql<number>`count(*)::int`,
+      failed: sql<number>`count(*) filter (where not ${webhookDeliveries.success})::int`,
+    })
+    .from(webhookDeliveries)
+    .where(eq(webhookDeliveries.tenantId, tenant.id))
+    .groupBy(webhookDeliveries.endpointId)
+  const statMap = new Map(stats.map((s) => [s.endpointId, s]))
+  return c.json({
+    endpoints: rows.map((row) => ({
+      ...row,
+      secret: undefined,
+      deliveries: statMap.get(row.id)?.total ?? 0,
+      failed: statMap.get(row.id)?.failed ?? 0,
+    })),
+  })
+})
+
+resellerRoutes.post('/webhooks', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z
+    .object({
+      url: z.string().url().max(500),
+      events: z.array(z.enum(WEBHOOK_EVENTS)).min(1),
+      secret: z.string().min(16).max(120).optional(),
+    })
+    .parse(await c.req.json())
+  const secret = body.secret ?? newToken()
+  const [row] = await db
+    .insert(webhookEndpoints)
+    .values({
+      id: newId('whe'),
+      tenantId: tenant.id,
+      url: body.url,
+      secret,
+      eventsJson: [...body.events],
+    })
+    .returning()
+  return c.json({ endpoint: { ...row, secret }, webhookSecret: secret }, 201)
+})
+
+resellerRoutes.patch('/webhooks/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z
+    .object({
+      url: z.string().url().max(500).optional(),
+      events: z.array(z.enum(WEBHOOK_EVENTS)).min(1).optional(),
+      status: z.enum(['active', 'disabled']).optional(),
+    })
+    .parse(await c.req.json())
+  const [row] = await db
+    .update(webhookEndpoints)
+    .set({
+      ...(body.url ? { url: body.url } : {}),
+      ...(body.events ? { eventsJson: [...body.events] } : {}),
+      ...(body.status ? { status: body.status } : {}),
+    })
+    .where(and(eq(webhookEndpoints.id, c.req.param('id')), eq(webhookEndpoints.tenantId, tenant.id)))
+    .returning()
+  if (!row) return c.json({ error: 'Endpoint tidak ditemukan' }, 404)
+  return c.json({ endpoint: { ...row, secret: undefined } })
+})
+
+resellerRoutes.delete('/webhooks/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const [row] = await db
+    .delete(webhookEndpoints)
+    .where(and(eq(webhookEndpoints.id, c.req.param('id')), eq(webhookEndpoints.tenantId, tenant.id)))
+    .returning({ id: webhookEndpoints.id })
+  if (!row) return c.json({ error: 'Endpoint tidak ditemukan' }, 404)
+  return c.json({ ok: true })
+})
+
+resellerRoutes.post('/webhooks/:id/test', async (c) => {
+  const tenant = tenantOf(c)
+  const [endpoint] = await db
+    .select()
+    .from(webhookEndpoints)
+    .where(and(eq(webhookEndpoints.id, c.req.param('id')), eq(webhookEndpoints.tenantId, tenant.id)))
+    .limit(1)
+  if (!endpoint) return c.json({ error: 'Endpoint tidak ditemukan' }, 404)
+  await triggerWebhooks(tenant.id, 'order.paid', {
+    test: true,
+    orderId: 'test',
+    invoiceNo: 'INV-TEST',
+    amountIdr: 0,
+  })
+  return c.json({ ok: true })
+})
+
+resellerRoutes.get('/webhooks/:id/deliveries', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select()
+    .from(webhookDeliveries)
+    .where(and(eq(webhookDeliveries.endpointId, c.req.param('id')), eq(webhookDeliveries.tenantId, tenant.id)))
+    .orderBy(desc(webhookDeliveries.createdAt))
+    .limit(50)
+  return c.json({ deliveries: rows })
+})
+
+/* ------------------------------ dukungan ------------------------------ */
+
+resellerRoutes.get('/support', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select({ ticket: supportTickets, name: users.name, email: users.email })
+    .from(supportTickets)
+    .innerJoin(users, eq(users.id, supportTickets.userId))
+    .where(eq(supportTickets.tenantId, tenant.id))
+    .orderBy(desc(supportTickets.updatedAt))
+    .limit(100)
+  const ids = rows.map((r) => r.ticket.id)
+  const messages = ids.length
+    ? await db
+        .select({ ticketId: supportMessages.ticketId, total: sql<number>`count(*)::int` })
+        .from(supportMessages)
+        .where(inArray(supportMessages.ticketId, ids))
+        .groupBy(supportMessages.ticketId)
+    : []
+  return c.json({
+    tickets: rows.map((r) => ({
+      ...r.ticket,
+      studentName: r.name,
+      studentEmail: r.email,
+      messageCount: messages.find((m) => m.ticketId === r.ticket.id)?.total ?? 0,
+    })),
+  })
+})
+
+resellerRoutes.get('/support/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const [ticket] = await db
+    .select()
+    .from(supportTickets)
+    .where(and(eq(supportTickets.id, c.req.param('id')), eq(supportTickets.tenantId, tenant.id)))
+    .limit(1)
+  if (!ticket) return c.json({ error: 'Tiket tidak ditemukan' }, 404)
+  const messages = await db
+    .select()
+    .from(supportMessages)
+    .where(eq(supportMessages.ticketId, ticket.id))
+    .orderBy(asc(supportMessages.createdAt))
+  return c.json({ ticket, messages })
+})
+
+resellerRoutes.post('/support/:id/reply', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const body = z.object({ body: z.string().min(1).max(4000) }).parse(await c.req.json())
+  const [ticket] = await db
+    .select()
+    .from(supportTickets)
+    .where(and(eq(supportTickets.id, c.req.param('id')), eq(supportTickets.tenantId, tenant.id)))
+    .limit(1)
+  if (!ticket) return c.json({ error: 'Tiket tidak ditemukan' }, 404)
+
+  await db.transaction(async (tx) => {
+    await tx.insert(supportMessages).values({
+      id: newId('msg'),
+      ticketId: ticket.id,
+      authorId: user.id,
+      authorRole: user.isSuperadmin ? 'superadmin' : 'staff',
+      body: body.body.trim(),
+    })
+    await tx
+      .update(supportTickets)
+      .set({ status: 'answered', updatedAt: new Date() })
+      .where(eq(supportTickets.id, ticket.id))
+    await tx.insert(notifications).values({
+      id: newId('ntf'),
+      tenantId: tenant.id,
+      userId: ticket.userId,
+      type: 'support_reply',
+      title: 'Balasan dari dukungan',
+      body: body.body.trim().slice(0, 200),
+      href: `/${tenant.slug}/app/bantuan`,
+    })
+  })
+  return c.json({ ok: true })
+})
+
+resellerRoutes.patch('/support/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z.object({ status: z.enum(['open', 'answered', 'closed']) }).parse(await c.req.json())
+  const [ticket] = await db
+    .update(supportTickets)
+    .set({ status: body.status, updatedAt: new Date() })
+    .where(and(eq(supportTickets.id, c.req.param('id')), eq(supportTickets.tenantId, tenant.id)))
+    .returning()
+  if (!ticket) return c.json({ error: 'Tiket tidak ditemukan' }, 404)
+  return c.json({ ticket })
 })

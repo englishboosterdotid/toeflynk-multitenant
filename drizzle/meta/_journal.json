@@ -43,6 +43,13 @@
       "when": 1796367077191,
       "tag": "0005_smart_ted_forrester",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796368518336,
+      "tag": "0006_talented_ser_duncan",
+      "breakpoints": true
     }
   ]
 }
