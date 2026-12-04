@@ -26,6 +26,8 @@ import {
   promoCodes,
   promoRedemptions,
   questionBank,
+  subscriptionOrders,
+  subscriptionPlans,
   siteDocuments,
   siteRevisions,
   notifications,
@@ -41,6 +43,12 @@ import {
 import { sha256 } from '../lib/crypto'
 import { newId, newToken } from '../lib/ids'
 import { normalizeAffiliateCode } from '../services/affiliate'
+import {
+  affiliatePayoutBalances,
+  listTenantAffiliatePayouts,
+  requestAffiliatePayout,
+  AffiliatePayoutError,
+} from '../services/affiliate-payouts'
 import { triggerWebhooks } from '../services/webhooks-out'
 import { TIER_LABEL, TIER_LIMITS, activeTier, assertFeature, canCreatePackage, tenantWithTier } from '../services/tiers'
 import { putObject, buildKey, validateUpload } from '../lib/storage'
@@ -48,10 +56,15 @@ import { requireTenantAdmin } from '../middleware/auth'
 import type { AppEnv } from '../middleware/auth'
 import { recordPayout } from '../services/ledger'
 import { queueMail, resetPasswordMail, supportReplyMail } from '../services/mail'
+import { createCharge, getProvider, isCoreMethod } from '../services/payment'
+import { expireSubscriptionOrders, reconcileSubscriptionOrder } from '../services/subscriptions'
+import { setTenantTier } from '../services/tiers'
+import { rateLimit } from '../middleware/rate-limit'
 import { finalizeAttempt } from './student'
 
 export const resellerRoutes = new Hono<AppEnv>()
 resellerRoutes.use('*', requireTenantAdmin)
+resellerRoutes.use('/subscription/checkout', rateLimit({ kind: 'PAYMENT', scope: 'tenant:subscription' }))
 
 const tenantOf = (c: any) => c.get('tenant')!
 
@@ -862,6 +875,7 @@ resellerRoutes.get('/affiliate', async (c) => {
     .from(affiliateConversions)
     .where(eq(affiliateConversions.tenantId, tenant.id))
     .groupBy(affiliateConversions.affiliateId)
+  const balances = await affiliatePayoutBalances(tenant.id)
   const clickMap = new Map(clicks.map((r) => [r.affiliateId, r.n]))
   const convMap = new Map(conversions.map((r) => [r.affiliateId, r]))
   return c.json({
@@ -870,6 +884,9 @@ resellerRoutes.get('/affiliate', async (c) => {
       clicks: clickMap.get(row.id) ?? 0,
       conversions: convMap.get(row.id)?.n ?? 0,
       earningsIdr: convMap.get(row.id)?.earningsIdr ?? 0,
+      reservedIdr: balances.get(row.id)?.reservedIdr ?? 0,
+      paidIdr: balances.get(row.id)?.paidIdr ?? 0,
+      availableIdr: balances.get(row.id)?.availableIdr ?? 0,
     })),
   })
 })
@@ -930,13 +947,67 @@ resellerRoutes.patch('/affiliate/:id', async (c) => {
   return c.json({ affiliate: updated })
 })
 
+resellerRoutes.get('/affiliate-payouts', async (c) => {
+  const tenant = tenantOf(c)
+  return c.json({ payouts: await listTenantAffiliatePayouts(tenant.id) })
+})
+
+resellerRoutes.post('/affiliate-payouts', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const body = z
+    .object({
+      affiliateId: z.string().min(1),
+      amountIdr: z.number().int().min(1_000),
+      bank: z.string().trim().min(2).max(40),
+      accountNumber: z.string().trim().min(4).max(40),
+      accountHolder: z.string().trim().min(2).max(80),
+      requestKey: z.string().trim().max(80).optional(),
+      note: z.string().trim().max(200).optional(),
+    })
+    .parse(await c.req.json())
+
+  try {
+    const result = await requestAffiliatePayout({
+      tenantId: tenant.id,
+      affiliateId: body.affiliateId,
+      amountIdr: body.amountIdr,
+      bank: body.bank,
+      accountNumber: body.accountNumber,
+      accountHolder: body.accountHolder,
+      requestedBy: user.id,
+      requestKey: body.requestKey,
+      note: body.note,
+    })
+    return c.json(result, result.replayed ? 200 : 201)
+  } catch (error) {
+    if (error instanceof AffiliatePayoutError) return c.json({ error: error.message }, error.status)
+    throw error
+  }
+})
 
 resellerRoutes.get('/subscription', async (c) => {
   const tenant = tenantOf(c)
   const tier = await activeTier(tenant.id)
   const detail = await tenantWithTier(tenant.id)
+  const [plans, orders] = await Promise.all([
+    db
+      .select()
+      .from(subscriptionPlans)
+      .where(eq(subscriptionPlans.isActive, true))
+      .orderBy(asc(subscriptionPlans.sortOrder)),
+    db
+      .select()
+      .from(subscriptionOrders)
+      .where(eq(subscriptionOrders.tenantId, tenant.id))
+      .orderBy(desc(subscriptionOrders.createdAt))
+      .limit(10),
+  ])
   return c.json({
     ...detail,
+    current: detail,
+    plans,
+    orders,
     tier,
     label: TIER_LABEL[tier],
     limits: {
@@ -1273,4 +1344,105 @@ resellerRoutes.post('/notifications/:id/read', async (c) => {
       ),
     )
   return c.json({ ok: true })
+})
+
+/* ---------------------------- langganan ---------------------------- */
+
+resellerRoutes.post('/subscription/checkout', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const body = z
+    .object({ planId: z.string().min(3), method: z.string().optional() })
+    .parse(await c.req.json())
+
+  const [plan] = await db
+    .select()
+    .from(subscriptionPlans)
+    .where(and(eq(subscriptionPlans.id, body.planId), eq(subscriptionPlans.isActive, true)))
+    .limit(1)
+  if (!plan) return c.json({ error: 'Paket tidak ditemukan' }, 404)
+
+  if (plan.priceIdr === 0) {
+    await setTenantTier({ tenantId: tenant.id, tier: plan.tier, periodDays: null })
+    return c.json({ ok: true, mode: 'free', tier: plan.tier })
+  }
+
+  const orderId = newId('sub')
+  const invoiceNo = `SUB-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${orderId.slice(-6).toUpperCase()}`
+  const provider = getProvider()
+  await db.insert(subscriptionOrders).values({
+    id: orderId,
+    invoiceNo,
+    tenantId: tenant.id,
+    requestedBy: user.id,
+    planId: plan.id,
+    tier: plan.tier,
+    amountIdr: plan.priceIdr,
+    periodDays: plan.periodDays,
+    status: 'pending',
+    provider: provider.name,
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+  })
+
+  const method = body.method && isCoreMethod(body.method) ? body.method : undefined
+  try {
+    const charge = await createCharge(
+      {
+        orderId,
+        invoiceNo,
+        amountIdr: plan.priceIdr,
+        customerName: user.name,
+        customerEmail: user.email,
+        description: `Langganan ${plan.name} — ${tenant.name}`,
+      },
+      method,
+    )
+    await db
+      .update(subscriptionOrders)
+      .set({
+        providerRef: charge.providerRef,
+        instructions: charge.instructions as Record<string, any> | null,
+      })
+      .where(eq(subscriptionOrders.id, orderId))
+    return c.json(
+      {
+        order: { id: orderId, invoiceNo, amountIdr: plan.priceIdr, tier: plan.tier, status: 'pending' },
+        mode: charge.mode,
+        method: method ?? 'snap',
+        embedToken: charge.embedToken ?? null,
+        redirectUrl: charge.redirectUrl,
+        instructions: charge.instructions ?? null,
+      },
+      201,
+    )
+  } catch (error) {
+    await db
+      .update(subscriptionOrders)
+      .set({ status: 'failed' })
+      .where(eq(subscriptionOrders.id, orderId))
+    throw error
+  }
+})
+
+resellerRoutes.get('/subscription/orders', async (c) => {
+  const tenant = tenantOf(c)
+  void expireSubscriptionOrders().catch(() => undefined)
+  const rows = await db
+    .select()
+    .from(subscriptionOrders)
+    .where(eq(subscriptionOrders.tenantId, tenant.id))
+    .orderBy(desc(subscriptionOrders.createdAt))
+    .limit(20)
+  return c.json({ orders: rows })
+})
+
+resellerRoutes.post('/subscription/orders/:id/reconcile', async (c) => {
+  const tenant = tenantOf(c)
+  const [order] = await db
+    .select()
+    .from(subscriptionOrders)
+    .where(and(eq(subscriptionOrders.id, c.req.param('id')), eq(subscriptionOrders.tenantId, tenant.id)))
+    .limit(1)
+  if (!order) return c.json({ error: 'Transaksi tidak ditemukan' }, 404)
+  return c.json(await reconcileSubscriptionOrder(order.id))
 })

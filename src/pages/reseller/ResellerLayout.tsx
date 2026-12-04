@@ -2,6 +2,7 @@ import {
   BarChart3,
   BookOpenCheck,
   CreditCard,
+  Crown,
   FileBadge,
   Globe,
   GraduationCap,
@@ -44,6 +45,7 @@ export function ResellerLayout({
     { to: `${base}/sertifikat`, label: t('reseller.certificates'), icon: <FileBadge size={17} /> },
     { to: `${base}/integrasi`, label: 'Integrasi API', icon: <Webhook size={17} /> },
     { to: `${base}/dukungan`, label: 'Dukungan', icon: <LifeBuoy size={17} /> },
+    { to: `${base}/langganan`, label: 'Langganan', icon: <Crown size={17} /> },
     { to: `${base}/website`, label: t('nav.builder'), icon: <Globe size={17} /> },
     { to: `${base}/pengaturan`, label: t('nav.settings'), icon: <Settings size={17} /> },
   ]

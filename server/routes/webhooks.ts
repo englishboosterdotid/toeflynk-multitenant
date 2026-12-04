@@ -1,9 +1,10 @@
 import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { db } from '../db/client'
-import { orders, webhookEvents } from '../db/schema'
+import { orders, subscriptionOrders, webhookEvents } from '../db/schema'
 import { newId } from '../lib/ids'
 import { getProvider, fulfillOrder } from '../services/payment'
+import { fulfillSubscriptionOrder } from '../services/subscriptions'
 
 export const webhookRoutes = new Hono()
 
@@ -37,7 +38,15 @@ webhookRoutes.post('/:provider', async (c) => {
   if (!event) return c.json({ ok: true, duplicate: true })
 
   const [order] = await db.select().from(orders).where(eq(orders.invoiceNo, parsed.orderRef)).limit(1)
-  if (!order) {
+  const [subscriptionOrder] = order
+    ? []
+    : await db
+        .select()
+        .from(subscriptionOrders)
+        .where(eq(subscriptionOrders.invoiceNo, parsed.orderRef))
+        .limit(1)
+
+  if (!order && !subscriptionOrder) {
     await db.update(webhookEvents).set({ processedAt: new Date() }).where(eq(webhookEvents.id, event.id))
     return c.json({ ok: true, ignored: 'order_not_found' })
   }
@@ -45,13 +54,38 @@ webhookRoutes.post('/:provider', async (c) => {
   // Defence in depth: the signature already proves the payload came from the
   // provider, but a mismatched amount means the notification does not describe
   // this order. Refuse rather than grant access for the wrong sum.
-  if (parsed.amountIdr != null && parsed.amountIdr !== order.amountIdr) {
+  const invoiceNo = order?.invoiceNo ?? subscriptionOrder!.invoiceNo
+  const expectedAmount = order?.amountIdr ?? subscriptionOrder!.amountIdr
+  if (parsed.amountIdr != null && parsed.amountIdr !== expectedAmount) {
     await db.update(webhookEvents).set({ processedAt: new Date() }).where(eq(webhookEvents.id, event.id))
     console.warn(
-      `[webhook] amount mismatch for ${order.invoiceNo}: provider ${parsed.amountIdr} vs order ${order.amountIdr}`,
+      `[webhook] amount mismatch for ${invoiceNo}: provider ${parsed.amountIdr} vs order ${expectedAmount}`,
     )
     return c.json({ ok: true, ignored: 'amount_mismatch' })
   }
+
+  if (subscriptionOrder) {
+    switch (parsed.status) {
+      case 'paid':
+        await fulfillSubscriptionOrder(subscriptionOrder.id)
+        break
+      case 'failed':
+      case 'reversed':
+        if (subscriptionOrder.status === 'pending') {
+          await db
+            .update(subscriptionOrders)
+            .set({ status: 'failed' })
+            .where(eq(subscriptionOrders.id, subscriptionOrder.id))
+        }
+        break
+      case 'pending':
+        break
+    }
+    await db.update(webhookEvents).set({ processedAt: new Date() }).where(eq(webhookEvents.id, event.id))
+    return c.json({ ok: true })
+  }
+
+  if (!order) return c.json({ ok: true, ignored: 'order_not_found' })
 
   switch (parsed.status) {
     case 'paid':

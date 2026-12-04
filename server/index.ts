@@ -5,6 +5,7 @@ import { sql } from './db/client'
 import { runMigrations } from './db/migrate'
 import { sweepExpiredOrders, sweepExpiredSubscriptions } from './services/maintenance'
 import { purgeSentMails, retryFailedMails } from './services/mail'
+import { expireSubscriptionOrders } from './services/subscriptions'
 import { deactivateExpiredSubscriptions, ensureTiers } from './services/tiers'
 import { retryFailedWebhooks } from './services/webhooks-out'
 
@@ -24,10 +25,11 @@ const server = serve(
  * Bisa juga dipicu manual: `bun run db:sweep`.
  */
 const sweep = setInterval(() => {
-  Promise.all([sweepExpiredOrders(), sweepExpiredSubscriptions()])
-    .then(([orders, subscriptions]) => {
+  Promise.all([sweepExpiredOrders(), sweepExpiredSubscriptions(), expireSubscriptionOrders()])
+    .then(([orders, subscriptions, checkoutOrders]) => {
       if (orders > 0) console.log(`✓ ${orders} pesanan kedaluwarsa ditutup`)
       if (subscriptions > 0) console.log(`✓ ${subscriptions} langganan kedaluwarsa ditutup`)
+      if (checkoutOrders > 0) console.log(`✓ ${checkoutOrders} checkout langganan kedaluwarsa ditutup`)
     })
     .catch((error) => console.error('✗ sapuan gagal:', error))
 }, 10 * 60_000)

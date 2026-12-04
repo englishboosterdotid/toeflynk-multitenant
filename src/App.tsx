@@ -30,6 +30,7 @@ import ResellerLedger from './pages/reseller/Ledger'
 import ResellerAttempts from './pages/reseller/Attempts'
 import ResellerCertificates from './pages/reseller/Certificates'
 import ResellerSettings from './pages/reseller/Settings'
+import ResellerSubscription from './pages/reseller/Subscription'
 import Builder from './pages/builder/Builder'
 import SuperOverview from './pages/superadmin/Overview'
 import SuperTenants from './pages/superadmin/Tenants'
@@ -404,6 +405,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerSettings />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/langganan"
+          element={
+            <RequireStaff>
+              <ResellerSubscription />
             </RequireStaff>
           }
         />

@@ -2,8 +2,11 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { z } from 'zod'
+import { config } from '../config'
 import { db } from '../db/client'
 import {
+  affiliatePayouts,
+  affiliates,
   auditLog,
   examTemplates,
   orders,
@@ -27,8 +30,14 @@ import { requireSuperadmin } from '../middleware/auth'
 import type { AppEnv } from '../middleware/auth'
 import { rateLimit } from '../middleware/rate-limit'
 import { importQuestionCsv, importTemplateCsv } from '../services/bank-import'
+import {
+  AffiliatePayoutError,
+  listAffiliatePayoutsForAdmin,
+  reviewAffiliatePayout,
+} from '../services/affiliate-payouts'
 import { recordPayout } from '../services/ledger'
-import { deliverMail, listProblemMails, mailStats } from '../services/mail'
+import { affiliatePayoutMail, deliverMail, listProblemMails, mailStats, queueMail } from '../services/mail'
+import { notifyTenantStaff } from '../services/notifications'
 import { monitoringSnapshot } from '../services/monitoring'
 import { TIERS, TIER_LABEL, setTenantTier, type Tier } from '../services/tiers'
 
@@ -628,6 +637,79 @@ superRoutes.post('/payouts/:id/reject', async (c) => {
     .where(eq(payouts.id, c.req.param('id')))
     .returning()
   return c.json({ payout: updated })
+})
+
+superRoutes.get('/affiliate-payouts', async (c) => {
+  return c.json({ payouts: await listAffiliatePayoutsForAdmin() })
+})
+
+/** Staf tenant dan afiliasi mendapat kabar setelah review, bukan saat pengajuan. */
+async function announceAffiliatePayoutDecision(payoutId: string, decision: 'paid' | 'rejected') {
+  const [detail] = await db
+    .select({ payout: affiliatePayouts, affiliate: affiliates, tenant: tenants })
+    .from(affiliatePayouts)
+    .innerJoin(affiliates, eq(affiliates.id, affiliatePayouts.affiliateId))
+    .innerJoin(tenants, eq(tenants.id, affiliatePayouts.tenantId))
+    .where(eq(affiliatePayouts.id, payoutId))
+    .limit(1)
+  if (!detail) return
+
+  const { payout, affiliate, tenant } = detail
+  const affiliateName = affiliate.name ?? affiliate.email
+  await notifyTenantStaff(tenant.id, {
+    type: 'affiliate_payout',
+    title: decision === 'paid' ? 'Komisi afiliasi dikonfirmasi' : 'Pencairan afiliasi ditolak',
+    body: `${affiliateName} — ${payout.amountIdr.toLocaleString('id-ID')}`,
+    href: `/${tenant.slug}/admin/afiliasi`,
+  })
+  queueMail(
+    affiliatePayoutMail({
+      to: affiliate.email,
+      name: affiliateName,
+      brand: tenant.name,
+      brandColor: (tenant.brandJson as any)?.primary,
+      amountIdr: payout.amountIdr,
+      decision,
+      proofUrl: payout.proofUrl,
+      note: payout.note,
+      url: `${config.publicBaseUrl}/${tenant.slug}/admin/afiliasi`,
+    }),
+    { tenantId: tenant.id },
+  )
+}
+
+superRoutes.post('/affiliate-payouts/:id/approve', async (c) => {
+  const body = z.object({ proofUrl: z.string().trim().max(500).optional() }).parse(await c.req.json().catch(() => ({})))
+  try {
+    const updated = await reviewAffiliatePayout({
+      id: c.req.param('id'),
+      reviewerId: c.get('user')!.id,
+      decision: 'paid',
+      proofUrl: body.proofUrl,
+    })
+    await announceAffiliatePayoutDecision(updated.id, 'paid')
+    return c.json({ payout: updated })
+  } catch (error) {
+    if (error instanceof AffiliatePayoutError) return c.json({ error: error.message }, error.status)
+    throw error
+  }
+})
+
+superRoutes.post('/affiliate-payouts/:id/reject', async (c) => {
+  const body = z.object({ note: z.string().trim().min(3).max(300) }).parse(await c.req.json())
+  try {
+    const updated = await reviewAffiliatePayout({
+      id: c.req.param('id'),
+      reviewerId: c.get('user')!.id,
+      decision: 'rejected',
+      note: body.note,
+    })
+    await announceAffiliatePayoutDecision(updated.id, 'rejected')
+    return c.json({ payout: updated })
+  } catch (error) {
+    if (error instanceof AffiliatePayoutError) return c.json({ error: error.message }, error.status)
+    throw error
+  }
 })
 
 superRoutes.get('/audit', async (c) => {

@@ -468,6 +468,32 @@ export const tenantSubscriptions = pgTable('tenant_subscriptions', {
   expiresAt: ts('expires_at'),
 })
 
+/** Transaksi langganan tenant — dipisah dari orders paket ujian. */
+export const subscriptionOrders = pgTable(
+  'subscription_orders',
+  {
+    id: text('id').primaryKey(),
+    invoiceNo: text('invoice_no').notNull(),
+    tenantId: text('tenant_id').notNull(),
+    requestedBy: text('requested_by').notNull(),
+    planId: text('plan_id').notNull(),
+    tier: text('tier').$type<'free' | 'starter' | 'pro' | 'business'>().notNull(),
+    amountIdr: integer('amount_idr').notNull(),
+    periodDays: integer('period_days').notNull(),
+    status: text('status').$type<'pending' | 'paid' | 'failed' | 'expired'>().notNull().default('pending'),
+    provider: text('provider').notNull().default('mock'),
+    providerRef: text('provider_ref'),
+    instructions: jsonb('instructions').$type<Record<string, any>>(),
+    paidAt: ts('paid_at'),
+    expiresAt: ts('expires_at').notNull(),
+    createdAt: created,
+  },
+  (t) => ({
+    invoiceIdx: uniqueIndex('subscription_orders_invoice_idx').on(t.invoiceNo),
+    tenantIdx: index('subscription_orders_tenant_idx').on(t.tenantId, t.status),
+  }),
+)
+
 /* ------------------------------------------------------------------ */
 /* Komersial                                                           */
 /* ------------------------------------------------------------------ */
@@ -601,6 +627,33 @@ export const affiliateConversions = pgTable(
   (t) => ({
     orderIdx: uniqueIndex('affiliate_conversions_order_idx').on(t.orderId),
     affiliateIdx: index('affiliate_conversions_affiliate_idx').on(t.affiliateId),
+  }),
+)
+
+/** Pencairan komisi afiliasi. Komisi sudah dipotong dari saldo tenant saat konversi. */
+export const affiliatePayouts = pgTable(
+  'affiliate_payouts',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    affiliateId: text('affiliate_id').notNull(),
+    amountIdr: integer('amount_idr').notNull(),
+    bank: text('bank').notNull(),
+    accountNumber: text('account_number').notNull(),
+    accountHolder: text('account_holder').notNull(),
+    status: text('status').$type<'pending' | 'paid' | 'rejected'>().notNull().default('pending'),
+    requestedBy: text('requested_by').notNull(),
+    requestKey: text('request_key').notNull(),
+    reviewedBy: text('reviewed_by'),
+    reviewedAt: ts('reviewed_at'),
+    proofUrl: text('proof_url'),
+    note: text('note'),
+    createdAt: created,
+  },
+  (t) => ({
+    tenantIdx: index('affiliate_payouts_tenant_idx').on(t.tenantId, t.status),
+    affiliateIdx: index('affiliate_payouts_affiliate_idx').on(t.affiliateId, t.createdAt),
+    requestIdx: uniqueIndex('affiliate_payouts_request_idx').on(t.tenantId, t.requestKey),
   }),
 )
 

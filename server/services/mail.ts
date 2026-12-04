@@ -322,6 +322,47 @@ export function supportReplyMail(params: {
  * Dikirim saat akun dibuat otomatis dari guest checkout. Pengguna belum pernah
  * memilih kata sandi, jadi nadanya "buat", bukan "atur ulang".
  */
+/** Konfirmasi hasil pencairan komisi ke afiliasi (bukan ke staf tenant). */
+export function affiliatePayoutMail(params: {
+  to: string
+  name: string
+  brand: string
+  brandColor?: string
+  amountIdr: number
+  decision: 'paid' | 'rejected'
+  proofUrl?: string | null
+  note?: string | null
+  url: string
+}) {
+  const paid = params.decision === 'paid'
+  const amount = new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(params.amountIdr)
+  const detail = paid
+    ? `Komisi senilai ${amount} sudah dikonfirmasi dibayarkan oleh ${params.brand}.`
+    : `Pengajuan pencairan komisi senilai ${amount} ditolak. ${params.note?.trim() || 'Hubungi pemilik tenant untuk informasi lebih lanjut.'}`
+  const safeNote = escapeHtml(params.note?.trim() ?? '')
+  const safeProof = escapeHtml(params.proofUrl?.trim() ?? '')
+
+  return {
+    to: params.to,
+    subject: paid ? `Komisi afiliasi dibayar — ${params.brand}` : `Pengajuan komisi afiliasi ditolak — ${params.brand}`,
+    html: layout({
+      brand: params.brand,
+      brandColor: params.brandColor,
+      heading: paid ? 'Komisi dibayar' : 'Pengajuan ditolak',
+      intro: `Halo ${params.name}, ${detail}`,
+      bodyHtml: `${paid && safeProof ? `<p style="margin:12px 0 0;font-size:13px;color:#64748b">Bukti pembayaran: <a href="${safeProof}" style="color:${escapeHtml(params.brandColor ?? '#4338ca')}">${safeProof}</a></p>` : ''}${!paid && safeNote ? `<p style="margin:12px 0 0;font-size:13px;color:#64748b">Alasan: ${safeNote}</p>` : ''}`,
+      ctaLabel: 'Lihat program afiliasi',
+      ctaHref: params.url,
+      footnote: 'Email ini dikirim otomatis. Jangan membalas langsung.',
+    }),
+    text: `Halo ${params.name},\n\n${detail}${paid && params.proofUrl ? `\n\nBukti pembayaran: ${params.proofUrl}` : ''}${!paid && params.note ? `\n\nAlasan: ${params.note}` : ''}\n\n${params.url}`,
+  }
+}
+
 export function setPasswordMail(params: {
   to: string
   name: string

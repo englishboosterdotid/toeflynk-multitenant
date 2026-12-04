@@ -1,0 +1,2 @@
+ALTER TABLE "affiliate_payouts" ADD COLUMN "request_key" text NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "affiliate_payouts_request_idx" ON "affiliate_payouts" USING btree ("tenant_id","request_key");
