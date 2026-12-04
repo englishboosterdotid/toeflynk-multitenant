@@ -13,6 +13,8 @@ import {
   questionBank,
   questionGroups,
   scoreBands,
+  subscriptionPlans,
+  tenantSubscriptions,
   scoringProfiles,
   templateParts,
   templateSections,
@@ -28,6 +30,7 @@ import { importQuestionCsv, importTemplateCsv } from '../services/bank-import'
 import { recordPayout } from '../services/ledger'
 import { deliverMail, listProblemMails, mailStats } from '../services/mail'
 import { monitoringSnapshot } from '../services/monitoring'
+import { TIERS, TIER_LABEL, setTenantTier, type Tier } from '../services/tiers'
 
 export const superRoutes = new Hono<AppEnv>()
 superRoutes.use('*', requireSuperadmin)
@@ -128,6 +131,7 @@ superRoutes.get('/tenants', async (c) => {
       students: sql<number>`(select count(*)::int from tenant_members tm where tm.tenant_id = ${tenants.id} and tm.role = 'student')`,
       attempts: sql<number>`(select count(*)::int from attempts a where a.tenant_id = ${tenants.id})`,
       revenue: sql<number>`(select coalesce(sum(o.amount_idr),0)::int from orders o where o.tenant_id = ${tenants.id} and o.status in ('paid','fulfilled'))`,
+      tier: sql<string>`(select ts.tier from tenant_subscriptions ts where ts.tenant_id = ${tenants.id})`,
     })
     .from(tenants)
     .orderBy(desc(tenants.createdAt))
@@ -708,3 +712,55 @@ async function writeAudit(
     afterJson: after,
   })
 }
+
+
+/* ------------------------------ langganan ------------------------------ */
+
+superRoutes.get('/plans', async (c) => {
+  const plans = await db
+    .select()
+    .from(subscriptionPlans)
+    .orderBy(asc(subscriptionPlans.sortOrder))
+  const counts = await db
+    .select({ tier: tenantSubscriptions.tier, n: sql<number>`count(*)::int` })
+    .from(tenantSubscriptions)
+    .where(eq(tenantSubscriptions.status, 'active'))
+    .groupBy(tenantSubscriptions.tier)
+  const byTier = new Map(counts.map((row) => [row.tier, row.n]))
+  return c.json({
+    plans: plans.map((plan) => ({ ...plan, activeTenants: byTier.get(plan.tier) ?? 0 })),
+  })
+})
+
+superRoutes.patch('/plans/:id', async (c) => {
+  const body = z
+    .object({ priceIdr: z.number().int().min(0).optional(), isActive: z.boolean().optional() })
+    .parse(await c.req.json())
+  const [updated] = await db
+    .update(subscriptionPlans)
+    .set({
+      ...(body.priceIdr !== undefined ? { priceIdr: body.priceIdr } : {}),
+      ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+    })
+    .where(eq(subscriptionPlans.id, c.req.param('id')))
+    .returning()
+  if (!updated) return c.json({ error: 'Paket tidak ditemukan' }, 404)
+  return c.json({ plan: updated })
+})
+
+superRoutes.post('/tenants/:id/subscription', async (c) => {
+  const body = z
+    .object({
+      tier: z.enum(TIERS),
+      periodDays: z.number().int().min(1).max(3650).nullable().optional(),
+    })
+    .parse(await c.req.json())
+  const [tenant] = await db.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, c.req.param('id'))).limit(1)
+  if (!tenant) return c.json({ error: 'Tenant tidak ditemukan' }, 404)
+  const result = await setTenantTier({
+    tenantId: tenant.id,
+    tier: body.tier as Tier,
+    periodDays: body.periodDays ?? 30,
+  })
+  return c.json({ ...result, label: TIER_LABEL[result.tier] })
+})

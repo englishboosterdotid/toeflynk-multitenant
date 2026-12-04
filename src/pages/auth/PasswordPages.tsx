@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowLeft, CheckCircle2, KeyRound, Mail } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Alert, Button, Field, Input } from '../../components/ui'
+import { Alert, Button, Field, Input, PasswordInput } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 
@@ -156,9 +156,8 @@ export function ResetPassword() {
     <Shell title="Buat kata sandi baru" subtitle="Minimal 8 karakter. Gunakan kombinasi yang tidak dipakai di layanan lain.">
       <form onSubmit={submit} className="space-y-4">
         <Field label="Kata sandi baru">
-          <Input
+          <PasswordInput
             required
-            type="password"
             minLength={8}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -166,9 +165,8 @@ export function ResetPassword() {
           />
         </Field>
         <Field label="Ulangi kata sandi" hint={mismatch ? 'Kata sandi belum sama.' : undefined}>
-          <Input
+          <PasswordInput
             required
-            type="password"
             minLength={8}
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}

@@ -46,6 +46,13 @@ export default function ResellerOverview() {
     queryKey: ['reseller-overview', slug],
     queryFn: () => api.get<Overview>(`/api/t/${slug}/admin/overview`),
   })
+  const subscription = useQuery({
+    queryKey: ['reseller-subscription', slug],
+    queryFn: () =>
+      api.get<{ label: string; expiresAt: string | null; limits: { packages: number } }>(
+        `/api/t/${slug}/admin/subscription`,
+      ),
+  })
 
   if (isLoading) return <Spinner label={t('common.loading')} />
   if (!data) return null
@@ -58,6 +65,25 @@ export default function ResellerOverview() {
         <Stat label={t('reseller.students')} value={data.stats.students} icon={<Users size={18} />} />
         <Stat label={t('reseller.flagged')} value={data.stats.flagged} hint={`${data.stats.attempts} ${t('reseller.attempts').toLowerCase()}`} icon={<ShieldAlert size={18} />} />
       </div>
+
+      {subscription.data ? (
+        <div className="card mt-4 flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex items-center gap-3">
+            <Badge tone="blue">{subscription.data.label}</Badge>
+            <span className="text-xs text-ink-500">
+              {subscription.data.limits.packages < 0
+                ? 'Paket tanpa batas'
+                : `Maksimal ${subscription.data.limits.packages} paket`}
+              {subscription.data.expiresAt
+                ? ` · aktif sampai ${new Date(subscription.data.expiresAt).toLocaleDateString('id-ID')}`
+                : ''}
+            </span>
+          </div>
+          <Link to={`/${slug}/admin/paket`} className="text-xs font-semibold text-brand-600 hover:underline">
+            Kelola paket →
+          </Link>
+        </div>
+      ) : null}
 
       <div className="mt-5 grid gap-5 xl:grid-cols-[1.4fr_1fr]">
         <div className="card">

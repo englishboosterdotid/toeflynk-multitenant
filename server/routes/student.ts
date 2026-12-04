@@ -28,6 +28,7 @@ import type { AppEnv } from '../middleware/auth'
 import { requireTenantMember } from '../middleware/auth'
 import { rateLimit } from '../middleware/rate-limit'
 import { clientIp } from '../lib/session'
+import { resolveAffiliate } from '../services/affiliate'
 import { issueCertificate } from '../services/certificate'
 import { CORE_METHODS, createCharge, getProvider, fulfillOrder, type CoreMethod } from '../services/payment'
 import { reconcileOrder } from '../services/reconcile'
@@ -527,6 +528,7 @@ studentRoutes.post('/orders', async (c) => {
       newOrder: z.boolean().optional(),
       method: z.string().optional(),
       promoCode: z.string().max(24).optional(),
+      affiliateCode: z.string().max(24).optional(),
     })
     .parse(await c.req.json())
 
@@ -620,6 +622,9 @@ studentRoutes.post('/orders', async (c) => {
     discountIdr = check.discountIdr
   }
   const amountIdr = pkg.priceIdr - discountIdr
+  const affiliate = body.affiliateCode
+    ? await resolveAffiliate(tenant.id, body.affiliateCode)
+    : null
 
   const commissionBps = tenant.commissionBps
   const commissionIdr = Math.round((amountIdr * commissionBps) / 10000)
@@ -638,6 +643,7 @@ studentRoutes.post('/orders', async (c) => {
         amountIdr,
         discountIdr,
         promoCode: requestedPromo,
+        affiliateId: affiliate?.id ?? null,
         commissionBps,
         commissionIdr,
         resellerNetIdr,

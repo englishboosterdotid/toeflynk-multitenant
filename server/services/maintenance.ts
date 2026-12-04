@@ -1,6 +1,7 @@
 import { and, eq, lt } from 'drizzle-orm'
 import { db } from '../db/client'
 import { orders } from '../db/schema'
+import { deactivateExpiredSubscriptions } from './tiers'
 
 /**
  * Tutup pesanan yang lewat masa berlaku.
@@ -21,4 +22,9 @@ export async function sweepExpiredOrders(now = new Date()): Promise<number> {
     .returning({ id: orders.id })
 
   return rows.length
+}
+
+/** Langganan yang lewat masa berlakunya otomatis turun ke Free saat dibaca. */
+export async function sweepExpiredSubscriptions() {
+  return deactivateExpiredSubscriptions()
 }

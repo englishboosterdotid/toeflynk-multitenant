@@ -9,6 +9,7 @@ import {
   Package,
   Settings,
   TicketPercent,
+  UsersRound,
   Users,
   Wallet,
 } from 'lucide-react'
@@ -33,6 +34,7 @@ export function ResellerLayout({
     { to: `${base}/ujian`, label: t('nav.exams'), icon: <BookOpenCheck size={17} /> },
     { to: `${base}/paket`, label: t('nav.packages'), icon: <Package size={17} /> },
     { to: `${base}/promo`, label: 'Kode promo', icon: <TicketPercent size={17} /> },
+    { to: `${base}/afiliasi`, label: 'Afiliasi', icon: <UsersRound size={17} /> },
     { to: `${base}/siswa`, label: t('nav.students'), icon: <Users size={17} /> },
     { to: `${base}/pesanan`, label: t('nav.orders'), icon: <CreditCard size={17} /> },
     { to: `${base}/saldo`, label: t('nav.ledger'), icon: <Wallet size={17} /> },

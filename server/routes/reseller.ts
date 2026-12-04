@@ -5,6 +5,9 @@ import { defaultSiteDocument } from '../../shared/blocks'
 import { VIOLATION_LABEL } from '../../shared/types'
 import { db } from '../db/client'
 import {
+  affiliateClicks,
+  affiliateConversions,
+  affiliates,
   answers as answersTable,
   attemptGroups,
   attemptItems,
@@ -28,6 +31,8 @@ import {
   users,
 } from '../db/schema'
 import { newId } from '../lib/ids'
+import { normalizeAffiliateCode } from '../services/affiliate'
+import { TIER_LABEL, TIER_LIMITS, activeTier, assertFeature, canCreatePackage, tenantWithTier } from '../services/tiers'
 import { putObject, buildKey, validateUpload } from '../lib/storage'
 import { requireTenantAdmin } from '../middleware/auth'
 import type { AppEnv } from '../middleware/auth'
@@ -201,6 +206,9 @@ const packageSchema = z.object({
 
 resellerRoutes.post('/packages', async (c) => {
   const tenant = tenantOf(c)
+  if (!(await canCreatePackage(tenant.id))) {
+    return c.json({ error: 'Batas paket langganan tercapai. Tingkatkan paket untuk menambah paket.' }, 403)
+  }
   const body = packageSchema.parse(await c.req.json())
   const [exam] = await db
     .select()
@@ -715,6 +723,8 @@ resellerRoutes.get('/promo', async (c) => {
 
 resellerRoutes.post('/promo', async (c) => {
   const tenant = tenantOf(c)
+  const { allowed, tier } = await assertFeature(tenant.id, 'promo')
+  if (!allowed) return c.json({ error: `Kode promo tersedia mulai paket Starter. Paket Anda: ${TIER_LABEL[tier]}.` }, 403)
   const body = z
     .object({
       code: z.string().min(3).max(24),
@@ -780,4 +790,112 @@ resellerRoutes.patch('/promo/:id', async (c) => {
     .returning()
   if (!updated) return c.json({ error: 'Kode promo tidak ditemukan' }, 404)
   return c.json({ promo: updated })
+})
+
+/* ------------------------------ affiliate ------------------------------ */
+
+resellerRoutes.get('/affiliate', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select()
+    .from(affiliates)
+    .where(eq(affiliates.tenantId, tenant.id))
+    .orderBy(desc(affiliates.createdAt))
+  const clicks = await db
+    .select({ affiliateId: affiliateClicks.affiliateId, n: sql<number>`count(*)::int` })
+    .from(affiliateClicks)
+    .where(eq(affiliateClicks.tenantId, tenant.id))
+    .groupBy(affiliateClicks.affiliateId)
+  const conversions = await db
+    .select({
+      affiliateId: affiliateConversions.affiliateId,
+      n: sql<number>`count(*)::int`,
+      earningsIdr: sql<number>`coalesce(sum(${affiliateConversions.commissionIdr}),0)::int`,
+    })
+    .from(affiliateConversions)
+    .where(eq(affiliateConversions.tenantId, tenant.id))
+    .groupBy(affiliateConversions.affiliateId)
+  const clickMap = new Map(clicks.map((r) => [r.affiliateId, r.n]))
+  const convMap = new Map(conversions.map((r) => [r.affiliateId, r]))
+  return c.json({
+    affiliates: rows.map((row) => ({
+      ...row,
+      clicks: clickMap.get(row.id) ?? 0,
+      conversions: convMap.get(row.id)?.n ?? 0,
+      earningsIdr: convMap.get(row.id)?.earningsIdr ?? 0,
+    })),
+  })
+})
+
+resellerRoutes.post('/affiliate', async (c) => {
+  const tenant = tenantOf(c)
+  const { allowed, tier } = await assertFeature(tenant.id, 'affiliate')
+  if (!allowed) return c.json({ error: `Afiliasi tersedia mulai paket Pro. Paket Anda: ${TIER_LABEL[tier]}.` }, 403)
+  const body = z
+    .object({
+      name: z.string().max(80).optional(),
+      email: z.string().email().max(160),
+      commissionBps: z.number().int().min(0).max(5000).default(1000),
+      code: z.string().max(24).optional(),
+    })
+    .parse(await c.req.json())
+
+  const code = body.code
+    ? normalizeAffiliateCode(body.code)
+    : `REF-${newId('ref').slice(-6).toUpperCase()}`
+  if (!/^[A-Z0-9-]{3,24}$/.test(code)) {
+    return c.json({ error: 'Kode hanya boleh huruf, angka, dan tanda hubung' }, 400)
+  }
+
+  const [row] = await db
+    .insert(affiliates)
+    .values({
+      id: newId('aff'),
+      tenantId: tenant.id,
+      email: body.email.toLowerCase().trim(),
+      name: body.name?.trim() || null,
+      code,
+      commissionBps: body.commissionBps,
+    })
+    .onConflictDoNothing({ target: [affiliates.tenantId, affiliates.code] })
+    .returning()
+  if (!row) return c.json({ error: 'Kode afiliasi sudah dipakai' }, 409)
+  return c.json({ affiliate: row }, 201)
+})
+
+resellerRoutes.patch('/affiliate/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z
+    .object({
+      status: z.enum(['active', 'disabled']).optional(),
+      commissionBps: z.number().int().min(0).max(5000).optional(),
+    })
+    .parse(await c.req.json())
+  const [updated] = await db
+    .update(affiliates)
+    .set({
+      ...(body.status ? { status: body.status } : {}),
+      ...(body.commissionBps !== undefined ? { commissionBps: body.commissionBps } : {}),
+    })
+    .where(and(eq(affiliates.id, c.req.param('id')), eq(affiliates.tenantId, tenant.id)))
+    .returning()
+  if (!updated) return c.json({ error: 'Afiliasi tidak ditemukan' }, 404)
+  return c.json({ affiliate: updated })
+})
+
+
+resellerRoutes.get('/subscription', async (c) => {
+  const tenant = tenantOf(c)
+  const tier = await activeTier(tenant.id)
+  const detail = await tenantWithTier(tenant.id)
+  return c.json({
+    ...detail,
+    tier,
+    label: TIER_LABEL[tier],
+    limits: {
+      ...TIER_LIMITS[tier],
+      // Infinity tidak bisa diserialisasi JSON; -1 = tanpa batas.
+      packages: Number.isFinite(TIER_LIMITS[tier].packages) ? TIER_LIMITS[tier].packages : -1,
+    },
+  })
 })

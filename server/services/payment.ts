@@ -5,6 +5,7 @@ import { entitlements, orders, packages, payments, tenants, users } from '../db/
 import { newId } from '../lib/ids'
 import { midtransEventId, midtransSignature } from '../lib/midtrans'
 import { mapTransactionStatus } from '../lib/payment-status'
+import { creditAffiliate } from './affiliate'
 import { recordSale } from './ledger'
 import { orderReceiptMail, queueMail } from './mail'
 
@@ -382,6 +383,15 @@ export async function fulfillOrder(orderId: string) {
     amountIdr: order.resellerNetIdr,
     memo: `Penjualan ${pkg.name}`,
   })
+
+  if (order.affiliateId) {
+    await creditAffiliate({
+      tenantId: order.tenantId,
+      affiliateId: order.affiliateId,
+      orderId: order.id,
+      netIdr: order.resellerNetIdr,
+    })
+  }
 
   // Struk dikirim setelah transaksi commit — kegagalan email tidak membatalkan pesanan.
   const [buyer] = await db

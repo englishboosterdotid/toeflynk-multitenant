@@ -1,5 +1,5 @@
-import { X } from 'lucide-react'
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
+import { Eye, EyeOff, X } from 'lucide-react'
+import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import { twMerge } from 'tailwind-merge'
 
 export function Button({
@@ -20,6 +20,26 @@ export function Button({
 
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={twMerge('input', className)} {...props} />
+}
+
+/** Input kata sandi dengan tombol lihat/sembunyikan yang tidak ikut submit. */
+export function PasswordInput({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className="relative">
+      <input className={twMerge('input pr-10', className)} type={visible ? 'text' : 'password'} {...props} />
+      <button
+        type="button"
+        aria-label={visible ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+        title={visible ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+        tabIndex={-1}
+        onClick={() => setVisible((value) => !value)}
+        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-400 transition-colors hover:text-ink-700"
+      >
+        {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+      </button>
+    </div>
+  )
 }
 
 export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {

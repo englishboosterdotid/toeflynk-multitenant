@@ -444,6 +444,31 @@ export const attemptEvents = pgTable(
 )
 
 /* ------------------------------------------------------------------ */
+/* Langganan platform                                                  */
+/* ------------------------------------------------------------------ */
+
+export const subscriptionPlans = pgTable('subscription_plans', {
+  id: text('id').primaryKey(),
+  tier: text('tier').$type<'free' | 'starter' | 'pro' | 'business'>().notNull(),
+  name: text('name').notNull(),
+  priceIdr: integer('price_idr').notNull().default(0),
+  periodDays: integer('period_days').notNull().default(30),
+  featuresJson: jsonb('features_json').$type<string[]>().notNull().default([]),
+  isActive: boolean('is_active').notNull().default(true),
+  sortOrder: integer('sort_order').notNull().default(0),
+}, (t) => ({
+  tierIdx: uniqueIndex('subscription_plans_tier_idx').on(t.tier),
+}))
+
+export const tenantSubscriptions = pgTable('tenant_subscriptions', {
+  tenantId: text('tenant_id').primaryKey(),
+  tier: text('tier').$type<'free' | 'starter' | 'pro' | 'business'>().notNull().default('free'),
+  status: text('status').$type<'active' | 'expired' | 'canceled'>().notNull().default('active'),
+  startedAt: ts('started_at').notNull().defaultNow(),
+  expiresAt: ts('expires_at'),
+})
+
+/* ------------------------------------------------------------------ */
 /* Komersial                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -459,6 +484,7 @@ export const orders = pgTable(
     /** Potongan kode promo. Komisi dihitung dari amountIdr - discountIdr. */
     discountIdr: integer('discount_idr').notNull().default(0),
     promoCode: text('promo_code'),
+    affiliateId: text('affiliate_id'),
     commissionBps: integer('commission_bps').notNull().default(500),
     commissionIdr: integer('commission_idr').notNull().default(0),
     resellerNetIdr: integer('reseller_net_idr').notNull().default(0),
@@ -522,6 +548,59 @@ export const promoRedemptions = pgTable(
   (t) => ({
     orderIdx: uniqueIndex('promo_redemptions_order_idx').on(t.orderId),
     promoIdx: index('promo_redemptions_promo_idx').on(t.promoId),
+  }),
+)
+
+/** Afiliasi/referral milik tenant — komisi diambil dari net reseller. */
+export const affiliates = pgTable(
+  'affiliates',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    userId: text('user_id'),
+    email: text('email').notNull(),
+    name: text('name'),
+    code: text('code').notNull(),
+    commissionBps: integer('commission_bps').notNull().default(1000),
+    status: text('status').$type<'active' | 'disabled'>().notNull().default('active'),
+    createdAt: created,
+  },
+  (t) => ({
+    codeIdx: uniqueIndex('affiliates_code_idx').on(t.tenantId, t.code),
+    tenantIdx: index('affiliates_tenant_idx').on(t.tenantId, t.status),
+  }),
+)
+
+export const affiliateClicks = pgTable(
+  'affiliate_clicks',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    affiliateId: text('affiliate_id').notNull(),
+    path: text('path'),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
+    createdAt: created,
+  },
+  (t) => ({
+    affiliateIdx: index('affiliate_clicks_affiliate_idx').on(t.affiliateId, t.createdAt),
+  }),
+)
+
+export const affiliateConversions = pgTable(
+  'affiliate_conversions',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    affiliateId: text('affiliate_id').notNull(),
+    orderId: text('order_id').notNull(),
+    commissionIdr: integer('commission_idr').notNull(),
+    status: text('status').$type<'pending' | 'paid'>().notNull().default('paid'),
+    createdAt: created,
+  },
+  (t) => ({
+    orderIdx: uniqueIndex('affiliate_conversions_order_idx').on(t.orderId),
+    affiliateIdx: index('affiliate_conversions_affiliate_idx').on(t.affiliateId),
   }),
 )
 

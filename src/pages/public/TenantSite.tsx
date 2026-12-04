@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { SiteRenderer } from '../../builder/blocks'
 import { LanguageToggle } from '../../components/LanguageToggle'
@@ -34,6 +35,15 @@ export default function TenantSite() {
   const [params] = useSearchParams()
   const { user, memberships } = useAuth()
   const preview = params.get('preview') === '1'
+
+  // Tautan afiliasi berbentuk /:slug?ref=KODE. Simpan di storage tenant supaya
+  // tetap melekat sampai pembeli menyelesaikan checkout.
+  useEffect(() => {
+    const code = params.get('ref')?.trim().toUpperCase()
+    if (!code || preview) return
+    localStorage.setItem(`toeflynk:ref:${slug}`, code)
+    void api.post(`/api/t/${slug}/checkout/affiliate/click`, { code }).catch(() => {})
+  }, [slug, params, preview])
 
   const { data, isLoading } = useQuery({
     queryKey: ['public-tenant', slug],

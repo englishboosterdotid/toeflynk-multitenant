@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, GraduationCap, Store } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Alert, Button, Field, Input, Select } from '../../components/ui'
+import { Alert, Button, Field, Input, PasswordInput, Select } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { useI18n } from '../../lib/i18n'
@@ -159,7 +159,7 @@ export default function AuthPage({
             </Field>
 
             <Field label={t('common.password')} hint={mode === 'register' ? 'Minimal 8 karakter' : undefined}>
-              <Input required type="password" minLength={mode === 'register' ? 8 : 1} value={form.password} onChange={set('password')} />
+              <PasswordInput required minLength={mode === 'register' ? 8 : 1} value={form.password} onChange={set('password')} />
             </Field>
 
             {mode === 'login' ? (

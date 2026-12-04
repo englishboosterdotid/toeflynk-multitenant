@@ -29,6 +29,20 @@
       "when": 1796365427424,
       "tag": "0003_curly_garia",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796366854193,
+      "tag": "0004_tricky_anita_blake",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796367077191,
+      "tag": "0005_smart_ted_forrester",
+      "breakpoints": true
     }
   ]
 }

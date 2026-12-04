@@ -4,7 +4,9 @@ import { z } from 'zod'
 import { config } from '../config'
 import { db } from '../db/client'
 import { orders, packages, passwordResets, tenantMembers, tenants, users } from '../db/schema'
+import { normalizeAffiliateCode, recordAffiliateClick, resolveAffiliate } from '../services/affiliate'
 import { sha256 } from '../lib/crypto'
+import { clientIp } from '../lib/session'
 import { newId, newToken } from '../lib/ids'
 import { hashPassword } from '../lib/password'
 import type { AppEnv } from '../middleware/auth'
@@ -28,6 +30,7 @@ export const checkoutRoutes = new Hono<AppEnv>()
 
 checkoutRoutes.use('/guest', rateLimit({ kind: 'PAYMENT', scope: 'checkout:guest' }))
 checkoutRoutes.use('/promo', rateLimit({ kind: 'PAYMENT', scope: 'checkout:promo' }))
+checkoutRoutes.use('/affiliate', rateLimit({ kind: 'DEFAULT', scope: 'checkout:affiliate' }))
 
 const guestSchema = z.object({
   packageId: z.string().min(3),
@@ -36,6 +39,7 @@ const guestSchema = z.object({
   phone: z.string().max(30).optional(),
   method: z.string().optional(),
   promoCode: z.string().max(24).optional(),
+  affiliateCode: z.string().max(24).optional(),
 })
 
 /**
@@ -56,6 +60,22 @@ checkoutRoutes.get('/config', (c) => {
         }
       : null,
   })
+})
+
+/** Catat klik tautan referral. Kode invalid diabaikan — bukan error checkout. */
+checkoutRoutes.post('/affiliate/click', async (c) => {
+  const tenant = c.get('tenant')!
+  const body = z.object({ code: z.string().min(3).max(24) }).parse(await c.req.json())
+  const affiliate = await resolveAffiliate(tenant.id, body.code)
+  if (!affiliate) return c.json({ ok: false })
+  await recordAffiliateClick({
+    tenantId: tenant.id,
+    affiliateId: affiliate.id,
+    path: c.req.header('referer') ?? undefined,
+    ip: clientIp(c),
+    userAgent: c.req.header('user-agent') ?? undefined,
+  })
+  return c.json({ ok: true, name: affiliate.name ?? affiliate.email })
 })
 
 /**
@@ -181,6 +201,10 @@ checkoutRoutes.post('/guest', async (c) => {
     discountIdr = check.discountIdr
   }
   const amountIdr = pkg.priceIdr - discountIdr
+  // Referral tidak boleh menggagalkan checkout kalau kodenya salah/hapus.
+  const affiliate = body.affiliateCode
+    ? await resolveAffiliate(tenant.id, body.affiliateCode)
+    : null
 
   // Buat pesanan — sama persis dengan jalur siswa yang sudah login.
   const commissionBps = tenant.commissionBps
@@ -200,6 +224,7 @@ checkoutRoutes.post('/guest', async (c) => {
         amountIdr,
         discountIdr,
         promoCode,
+        affiliateId: affiliate?.id ?? null,
         commissionBps,
         commissionIdr,
         resellerNetIdr: amountIdr - commissionIdr,

@@ -19,6 +19,7 @@ import ResellerOverview from './pages/reseller/Overview'
 import ResellerExams from './pages/reseller/Exams'
 import ResellerPackages from './pages/reseller/Packages'
 import ResellerPromos from './pages/reseller/Promos'
+import ResellerAffiliates from './pages/reseller/Affiliates'
 import ResellerStudents from './pages/reseller/Students'
 import ResellerOrders from './pages/reseller/Orders'
 import ResellerLedger from './pages/reseller/Ledger'
@@ -36,6 +37,7 @@ import SuperOrders from './pages/superadmin/Orders'
 import SuperPayouts from './pages/superadmin/Payouts'
 import SuperAudit from './pages/superadmin/Audit'
 import SuperMonitoring from './pages/superadmin/Monitoring'
+import SuperPlans from './pages/superadmin/Plans'
 
 /* ------------------------------ guards ------------------------------ */
 
@@ -201,6 +203,14 @@ export default function App() {
           }
         />
         <Route
+          path="/admin/langganan"
+          element={
+            <RequireSuperadmin>
+              <SuperPlans />
+            </RequireSuperadmin>
+          }
+        />
+        <Route
           path="/admin/monitoring"
           element={
             <RequireSuperadmin>
@@ -301,6 +311,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerPromos />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/afiliasi"
+          element={
+            <RequireStaff>
+              <ResellerAffiliates />
             </RequireStaff>
           }
         />

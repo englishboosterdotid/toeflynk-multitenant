@@ -117,6 +117,7 @@ export default function CheckoutPage() {
         packageId,
         ...form,
         promoCode: promo?.code,
+        affiliateCode: localStorage.getItem(`toeflynk:ref:${slug}`) ?? undefined,
       }),
     onSuccess: (data) => {
       setOrder(data)

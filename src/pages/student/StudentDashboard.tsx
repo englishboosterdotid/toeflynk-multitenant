@@ -167,6 +167,10 @@ export default function StudentDashboard() {
         packageId,
         method,
         promoCode: promoMap[packageId]?.code,
+        affiliateCode:
+          new URLSearchParams(window.location.search).get('ref')?.toUpperCase() ??
+          localStorage.getItem(`toeflynk:ref:${slug}`) ??
+          undefined,
       }),
     onSuccess: async (data) => {
       if (data.redirectUrl?.includes('/bayar/mock/')) {
