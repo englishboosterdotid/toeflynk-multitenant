@@ -68,6 +68,9 @@ export default function CheckoutPage() {
   const { user } = useAuth()
 
   const [form, setForm] = useState({ name: '', email: '', phone: '', method: 'snap' })
+  const [promoInput, setPromoInput] = useState('')
+  const [promo, setPromo] = useState<{ code: string; discountIdr: number; totalIdr: number } | null>(null)
+  const [promoError, setPromoError] = useState('')
   const [error, setError] = useState('')
   const [payState, setPayState] = useState<PayState>('form')
   const [order, setOrder] = useState<GuestOrderResult | null>(null)
@@ -92,9 +95,29 @@ export default function CheckoutPage() {
     }))
   }, [user])
 
+  const checkPromo = useMutation({
+    mutationFn: (code: string) =>
+      api.get<{ code: string; discountIdr: number; totalIdr: number }>(
+        `/api/t/${slug}/checkout/promo/${encodeURIComponent(code.trim().toUpperCase())}?packageId=${encodeURIComponent(packageId)}`,
+      ),
+    onSuccess: (data) => {
+      setPromo(data)
+      setPromoInput(data.code)
+      setPromoError('')
+    },
+    onError: (err) => {
+      setPromo(null)
+      setPromoError(err instanceof Error ? err.message : 'Kode promo tidak berlaku')
+    },
+  })
+
   const submit = useMutation({
     mutationFn: () =>
-      api.post<GuestOrderResult>(`/api/t/${slug}/checkout/guest`, { packageId, ...form }),
+      api.post<GuestOrderResult>(`/api/t/${slug}/checkout/guest`, {
+        packageId,
+        ...form,
+        promoCode: promo?.code,
+      }),
     onSuccess: (data) => {
       setOrder(data)
       if (data.mode === 'redirect' && data.redirectUrl && !data.instructions) {
@@ -247,6 +270,48 @@ export default function CheckoutPage() {
                   </select>
                 </Field>
 
+                <Field label="Kode promo" hint="Opsional — tekan Pakai untuk melihat potongannya.">
+                  <div className="flex gap-2">
+                    <Input
+                      value={promoInput}
+                      onChange={(event) => {
+                        setPromoInput(event.target.value.toUpperCase())
+                        setPromoError('')
+                      }}
+                      placeholder="CONTOH: HEMAT15"
+                      maxLength={24}
+                    />
+                    <Button
+                      type="button"
+                      variant="soft"
+                      disabled={!promoInput.trim() || checkPromo.isPending}
+                      onClick={() => checkPromo.mutate(promoInput)}
+                    >
+                      {checkPromo.isPending ? 'Mengecek…' : 'Pakai'}
+                    </Button>
+                  </div>
+                  {promo ? (
+                    <p className="mt-1.5 flex items-center justify-between text-[11px] text-emerald-700">
+                      <span>
+                        <CheckCircle2 size={12} className="mr-1 inline" />
+                        {promo.code} — hemat {rupiah(promo.discountIdr)}
+                      </span>
+                      <button
+                        type="button"
+                        className="font-semibold text-ink-400 hover:underline"
+                        onClick={() => {
+                          setPromo(null)
+                          setPromoInput('')
+                          setPromoError('')
+                        }}
+                      >
+                        Hapus
+                      </button>
+                    </p>
+                  ) : null}
+                  {promoError ? <p className="mt-1.5 text-[11px] text-rose-600">{promoError}</p> : null}
+                </Field>
+
                 {error ? <Alert tone="error">{error}</Alert> : null}
 
                 <Button type="submit" disabled={!canSubmit} className="w-full">
@@ -255,7 +320,7 @@ export default function CheckoutPage() {
                       <Loader2 size={15} className="animate-spin" /> Menyiapkan pembayaran…
                     </>
                   ) : (
-                    <>Lanjut bayar {rupiah(pkg.priceIdr)}</>
+                    <>Lanjut bayar {rupiah(promo?.totalIdr ?? pkg.priceIdr)}</>
                   )}
                 </Button>
 
@@ -315,9 +380,25 @@ export default function CheckoutPage() {
                 </ul>
               ) : null}
 
-              <div className="mt-4 flex items-end justify-between border-t border-ink-100 pt-4">
-                <span className="text-xs text-ink-500">Total</span>
-                <span className="text-lg font-extrabold text-ink-900">{rupiah(pkg.priceIdr)}</span>
+              <div className="mt-4 border-t border-ink-100 pt-4">
+                {promo ? (
+                  <>
+                    <div className="flex items-center justify-between text-xs text-ink-400">
+                      <span>{promo.code}</span>
+                      <span className="line-through">{rupiah(pkg.priceIdr)}</span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-xs font-semibold text-emerald-700">
+                      <span>Diskon</span>
+                      <span>−{rupiah(promo.discountIdr)}</span>
+                    </div>
+                  </>
+                ) : null}
+                <div className="mt-2 flex items-end justify-between">
+                  <span className="text-xs text-ink-500">Total</span>
+                  <span className="text-lg font-extrabold text-ink-900">
+                    {rupiah(promo?.totalIdr ?? pkg.priceIdr)}
+                  </span>
+                </div>
               </div>
               {order ? (
                 <p className="mt-2 text-[10px] text-ink-400">No. pesanan {order.order.invoiceNo}</p>

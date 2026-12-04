@@ -9,6 +9,7 @@ import {
   attemptItems,
   attempts,
   attemptViolations,
+  attemptEvents,
   certificates,
   entitlements,
   examTemplates,
@@ -30,6 +31,7 @@ import { clientIp } from '../lib/session'
 import { issueCertificate } from '../services/certificate'
 import { CORE_METHODS, createCharge, getProvider, fulfillOrder, type CoreMethod } from '../services/payment'
 import { reconcileOrder } from '../services/reconcile'
+import { PromoClaimError, claimPromo, normalizeCode, previewPromo } from '../services/promo'
 import { qrDataUrl, verifyUrl } from '../services/qr'
 import { buildAttempt } from '../services/randomizer'
 import { formatScore, scoreAttempt, type ScoringBand } from '../services/scoring'
@@ -215,6 +217,12 @@ studentRoutes.post('/attempts', async (c) => {
       userAgent: c.req.header('user-agent') ?? null,
       deviceFingerprint: body.deviceFingerprint ?? null,
     })
+    await tx.insert(attemptEvents).values({
+      id: newId('aev'),
+      attemptId,
+      type: 'started',
+      payloadJson: { ip: clientIp(c) },
+    })
 
     if (served.groups.length) {
       await tx.insert(attemptGroups).values(
@@ -351,6 +359,14 @@ studentRoutes.post('/attempts/:id/violations', async (c) => {
     ip: clientIp(c),
     userAgent: c.req.header('user-agent') ?? null,
   })
+  // Feed monitoring memakai attemptEvents. Tanpa ini SSE hanya punya jumlah
+  // pelanggaran, bukan urutan kejadian yang bisa ditelusuri admin.
+  await db.insert(attemptEvents).values({
+    id: newId('aev'),
+    attemptId: attempt.id,
+    type: `violation:${body.type}`,
+    payloadJson: { severity, meta: body.meta ?? null, ip: clientIp(c) },
+  })
 
   const rows = await db
     .select({ type: attemptViolations.type, severity: attemptViolations.severity })
@@ -398,6 +414,12 @@ studentRoutes.post('/attempts/:id/submit', async (c) => {
   const body = z.object({ token: z.string().min(6) }).parse(await c.req.json().catch(() => ({})))
   if (body.token !== attempt.attemptToken) return c.json({ error: 'Sesi ujian tidak valid' }, 409)
 
+  await db.insert(attemptEvents).values({
+    id: newId('aev'),
+    attemptId: attempt.id,
+    type: 'submitted',
+    payloadJson: { source: 'student' },
+  })
   const result = await finalizeAttempt(attempt.id)
   return c.json({ ok: true, result })
 })
@@ -504,6 +526,7 @@ studentRoutes.post('/orders', async (c) => {
       packageId: z.string().min(3),
       newOrder: z.boolean().optional(),
       method: z.string().optional(),
+      promoCode: z.string().max(24).optional(),
     })
     .parse(await c.req.json())
 
@@ -515,6 +538,7 @@ studentRoutes.post('/orders', async (c) => {
   if (!pkg) return c.json({ error: 'Paket tidak ditemukan' }, 404)
 
   const provider = getProvider()
+  const requestedPromo = body.promoCode ? normalizeCode(body.promoCode) : null
 
   // Pakai ulang pesanan yang masih pending. Tanpa ini, menutup popup lalu
   // menekan "Beli paket" lagi akan membuat transaksi kedua untuk paket yang
@@ -540,7 +564,7 @@ studentRoutes.post('/orders', async (c) => {
       // atau sebaliknya — instruksinya berbeda dan akan menyesatkan.
       const requestedMethod = body.method ?? 'snap'
       const existingMethod = (existing.instructions as any)?.method ?? 'snap'
-      if (requestedMethod !== existingMethod) {
+      if (requestedMethod !== existingMethod || (existing.promoCode ?? null) !== requestedPromo) {
         // Tandai yang lama selesai supaya tidak menumpuk sebagai pending.
         await db
           .update(orders)
@@ -569,6 +593,8 @@ studentRoutes.post('/orders', async (c) => {
             id: existing.id,
             invoiceNo: existing.invoiceNo,
             amountIdr: existing.amountIdr,
+            discountIdr: existing.discountIdr,
+            promoCode: existing.promoCode,
             status: existing.status,
             provider: existing.provider,
           },
@@ -587,32 +613,59 @@ studentRoutes.post('/orders', async (c) => {
     }
   }
 
+  let discountIdr = 0
+  if (requestedPromo) {
+    const check = await previewPromo(tenant.id, requestedPromo, pkg.priceIdr)
+    if (!check.ok) return c.json({ error: check.error }, 400)
+    discountIdr = check.discountIdr
+  }
+  const amountIdr = pkg.priceIdr - discountIdr
+
   const commissionBps = tenant.commissionBps
-  const commissionIdr = Math.round((pkg.priceIdr * commissionBps) / 10000)
-  const resellerNetIdr = pkg.priceIdr - commissionIdr
+  const commissionIdr = Math.round((amountIdr * commissionBps) / 10000)
+  const resellerNetIdr = amountIdr - commissionIdr
   const orderId = newId('ord')
   const invoiceNo = `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${orderId.slice(-6).toUpperCase()}`
 
-  await db.insert(orders).values({
-    id: orderId,
-    invoiceNo,
-    tenantId: tenant.id,
-    userId: user.id,
-    packageId: pkg.id,
-    amountIdr: pkg.priceIdr,
-    commissionBps,
-    commissionIdr,
-    resellerNetIdr,
-    status: 'pending',
-    provider: provider.name,
-    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-  })
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(orders).values({
+        id: orderId,
+        invoiceNo,
+        tenantId: tenant.id,
+        userId: user.id,
+        packageId: pkg.id,
+        amountIdr,
+        discountIdr,
+        promoCode: requestedPromo,
+        commissionBps,
+        commissionIdr,
+        resellerNetIdr,
+        status: 'pending',
+        provider: provider.name,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      })
+      if (requestedPromo) {
+        const claim = await claimPromo(tx, {
+          tenantId: tenant.id,
+          code: requestedPromo,
+          amountIdr: pkg.priceIdr,
+          userId: user.id,
+          orderId,
+        })
+        if (!claim.ok) throw new PromoClaimError(claim.error)
+      }
+    })
+  } catch (error) {
+    if (error instanceof PromoClaimError) return c.json({ error: error.message }, 409)
+    throw error
+  }
 
   const charge = await createCharge(
     {
       orderId,
       invoiceNo,
-      amountIdr: pkg.priceIdr,
+      amountIdr,
       customerName: user.name,
       customerEmail: user.email,
       description: `${pkg.name} — ${tenant.name}`,
@@ -632,7 +685,7 @@ studentRoutes.post('/orders', async (c) => {
   if (charge.status === 'paid') await fulfillOrder(orderId)
 
   return c.json({
-    order: { id: orderId, invoiceNo, amountIdr: pkg.priceIdr, status: charge.status, provider: provider.name },
+    order: { id: orderId, invoiceNo, amountIdr, discountIdr, promoCode: requestedPromo, status: charge.status, provider: provider.name },
     mode: charge.mode,
     method: body.method ?? 'snap',
     redirectUrl: charge.redirectUrl,
@@ -662,6 +715,8 @@ studentRoutes.get('/orders/:id', async (c) => {
     invoiceNo: order.invoiceNo,
     status: order.status,
     amountIdr: order.amountIdr,
+    discountIdr: order.discountIdr,
+    promoCode: order.promoCode,
     expiresAt: order.expiresAt,
     method: (order.instructions as any)?.method ?? 'snap',
     redirectUrl: order.redirectUrl,
@@ -724,6 +779,8 @@ studentRoutes.get('/orders', async (c) => {
       packageId: order.packageId,
       packageName: pkg.name,
       amountIdr: order.amountIdr,
+      discountIdr: order.discountIdr,
+      promoCode: order.promoCode,
       status: order.status,
       redirectUrl: order.redirectUrl,
       // Token Snap hanya berguna selama pesanan masih bisa dibayar, dan hanya

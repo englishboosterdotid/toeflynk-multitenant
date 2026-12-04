@@ -18,6 +18,7 @@ import CertificatePage from './pages/student/CertificatePage'
 import ResellerOverview from './pages/reseller/Overview'
 import ResellerExams from './pages/reseller/Exams'
 import ResellerPackages from './pages/reseller/Packages'
+import ResellerPromos from './pages/reseller/Promos'
 import ResellerStudents from './pages/reseller/Students'
 import ResellerOrders from './pages/reseller/Orders'
 import ResellerLedger from './pages/reseller/Ledger'
@@ -34,6 +35,7 @@ import SuperScoring from './pages/superadmin/Scoring'
 import SuperOrders from './pages/superadmin/Orders'
 import SuperPayouts from './pages/superadmin/Payouts'
 import SuperAudit from './pages/superadmin/Audit'
+import SuperMonitoring from './pages/superadmin/Monitoring'
 
 /* ------------------------------ guards ------------------------------ */
 
@@ -199,6 +201,14 @@ export default function App() {
           }
         />
         <Route
+          path="/admin/monitoring"
+          element={
+            <RequireSuperadmin>
+              <SuperMonitoring />
+            </RequireSuperadmin>
+          }
+        />
+        <Route
           path="/admin/audit"
           element={
             <RequireSuperadmin>
@@ -283,6 +293,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerPackages />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/promo"
+          element={
+            <RequireStaff>
+              <ResellerPromos />
             </RequireStaff>
           }
         />

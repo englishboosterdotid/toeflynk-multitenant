@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
+import { streamSSE } from 'hono/streaming'
 import { z } from 'zod'
 import { db } from '../db/client'
 import {
@@ -26,10 +27,43 @@ import { rateLimit } from '../middleware/rate-limit'
 import { importQuestionCsv, importTemplateCsv } from '../services/bank-import'
 import { recordPayout } from '../services/ledger'
 import { deliverMail, listProblemMails, mailStats } from '../services/mail'
+import { monitoringSnapshot } from '../services/monitoring'
 
 export const superRoutes = new Hono<AppEnv>()
 superRoutes.use('*', requireSuperadmin)
 superRoutes.use('/bank/import', rateLimit({ kind: 'STRICT', scope: 'admin:import' }))
+
+/** Snapshot sekali — dipakai fallback bila browser tidak mendukung SSE. */
+superRoutes.get('/monitoring', async (c) => c.json(await monitoringSnapshot()))
+
+/**
+ * Server-Sent Events untuk panel monitoring. Tiap 3 detik kirim snapshot baru.
+ * Promise sengaja dibiarkan terbuka sampai koneksi ditutup; kalau callback
+ * selesai lebih awal, Hono akan menutup stream-nya.
+ */
+superRoutes.get('/monitoring/stream', (c) =>
+  streamSSE(c, async (stream) => {
+    const send = async () => {
+      await stream.writeSSE({ event: 'snapshot', data: JSON.stringify(await monitoringSnapshot()) })
+    }
+    try {
+      await send()
+    } catch {
+      return
+    }
+    const timer = setInterval(() => {
+      void send().catch(() => {})
+    }, 3000)
+    await new Promise<void>((resolve) => {
+      const stop = () => {
+        clearInterval(timer)
+        resolve()
+      }
+      c.req.raw.signal.addEventListener('abort', stop, { once: true })
+      if (c.req.raw.signal.aborted) stop()
+    })
+  }),
+)
 
 superRoutes.get('/overview', async (c) => {
   const [tenantCount] = await db.select({ n: sql<number>`count(*)::int` }).from(tenants)

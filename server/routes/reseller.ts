@@ -18,6 +18,8 @@ import {
   orders,
   packages,
   payouts,
+  promoCodes,
+  promoRedemptions,
   questionBank,
   siteDocuments,
   siteRevisions,
@@ -691,4 +693,91 @@ resellerRoutes.patch('/settings', async (c) => {
 
   const [updated] = await db.update(tenants).set(patch).where(eq(tenants.id, tenant.id)).returning()
   return c.json({ tenant: updated })
+})
+
+/* ------------------------------- promo ------------------------------- */
+
+resellerRoutes.get('/promo', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select()
+    .from(promoCodes)
+    .where(eq(promoCodes.tenantId, tenant.id))
+    .orderBy(desc(promoCodes.createdAt))
+  const used = await db
+    .select({ promoId: promoRedemptions.promoId, n: sql<number>`count(*)::int` })
+    .from(promoRedemptions)
+    .where(eq(promoRedemptions.tenantId, tenant.id))
+    .groupBy(promoRedemptions.promoId)
+  const usedMap = new Map(used.map((row) => [row.promoId, row.n]))
+  return c.json({ promos: rows.map((row) => ({ ...row, redemptionCount: usedMap.get(row.id) ?? 0 })) })
+})
+
+resellerRoutes.post('/promo', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z
+    .object({
+      code: z.string().min(3).max(24),
+      type: z.enum(['percent', 'fixed']),
+      value: z.number().int().positive(),
+      minPurchaseIdr: z.number().int().min(0).optional(),
+      maxDiscountIdr: z.number().int().positive().nullable().optional(),
+      usageLimit: z.number().int().positive().nullable().optional(),
+      expiresAt: z.string().datetime().nullable().optional(),
+      note: z.string().max(160).optional(),
+    })
+    .parse(await c.req.json())
+
+  const code = body.code.trim().toUpperCase()
+  if (!/^[A-Z0-9-]{3,24}$/.test(code)) {
+    return c.json({ error: 'Kode hanya boleh huruf, angka, dan tanda hubung' }, 400)
+  }
+  if (body.type === 'percent' && body.value > 9999) {
+    return c.json({ error: 'Diskon persen maksimal 99,99%' }, 400)
+  }
+  if (body.type === 'fixed' && body.value < 1000) {
+    return c.json({ error: 'Diskon nominal minimal Rp 1.000' }, 400)
+  }
+
+  const [promo] = await db
+    .insert(promoCodes)
+    .values({
+      id: newId('promo'),
+      tenantId: tenant.id,
+      code,
+      type: body.type,
+      value: body.value,
+      minPurchaseIdr: body.minPurchaseIdr ?? 0,
+      maxDiscountIdr: body.maxDiscountIdr ?? null,
+      usageLimit: body.usageLimit ?? null,
+      expiresAt: body.expiresAt ? new Date(body.expiresAt) : null,
+      note: body.note?.trim() || null,
+    })
+    .onConflictDoNothing({ target: [promoCodes.tenantId, promoCodes.code] })
+    .returning()
+  if (!promo) return c.json({ error: 'Kode promo sudah dipakai' }, 409)
+  return c.json({ promo }, 201)
+})
+
+resellerRoutes.patch('/promo/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z
+    .object({
+      status: z.enum(['active', 'disabled']).optional(),
+      note: z.string().max(160).nullable().optional(),
+      usageLimit: z.number().int().positive().nullable().optional(),
+    })
+    .parse(await c.req.json())
+
+  const [updated] = await db
+    .update(promoCodes)
+    .set({
+      ...(body.status ? { status: body.status } : {}),
+      ...(body.note !== undefined ? { note: body.note } : {}),
+      ...(body.usageLimit !== undefined ? { usageLimit: body.usageLimit } : {}),
+    })
+    .where(and(eq(promoCodes.id, c.req.param('id')), eq(promoCodes.tenantId, tenant.id)))
+    .returning()
+  if (!updated) return c.json({ error: 'Kode promo tidak ditemukan' }, 404)
+  return c.json({ promo: updated })
 })

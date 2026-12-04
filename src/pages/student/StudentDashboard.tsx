@@ -97,6 +97,9 @@ export default function StudentDashboard() {
   const [payState, setPayState] = useState<PayState>('paying')
   const [notice, setNotice] = useState('')
   const [method, setMethod] = useState('snap')
+  const [promoInput, setPromoInput] = useState('')
+  const [promoMap, setPromoMap] = useState<Record<string, { code: string; discountIdr: number; totalIdr: number }>>({})
+  const [promoError, setPromoError] = useState('')
   const embeddedToken = useRef<string | null>(null)
 
   const tenantInfo = useQuery({
@@ -136,9 +139,35 @@ export default function StudentDashboard() {
     queryClient.invalidateQueries({ queryKey: ['student-orders', slug] })
   }
 
+  // Endpoint validasi checkout dipakai juga di sini: publik, tenant-scoped, dan
+  // tidak membuat pesanan. Satu kode bisa berlaku berbeda untuk tiap paket.
+  const checkPromo = useMutation({
+    mutationFn: ({ code, packageIds }: { code: string; packageIds: string[] }) =>
+      Promise.all(
+        packageIds.map(async (packageId) => {
+          const result = await api.get<{ code: string; discountIdr: number; totalIdr: number }>(
+            `/api/t/${slug}/checkout/promo/${encodeURIComponent(code.trim().toUpperCase())}?packageId=${encodeURIComponent(packageId)}`,
+          )
+          return [packageId, result] as const
+        }),
+      ),
+    onSuccess: (entries) => {
+      setPromoMap(Object.fromEntries(entries))
+      setPromoError('')
+    },
+    onError: (err) => {
+      setPromoMap({})
+      setPromoError(err instanceof Error ? err.message : 'Kode promo tidak berlaku')
+    },
+  })
+
   const buy = useMutation({
     mutationFn: (packageId: string) =>
-      api.post<OrderResult>(`/api/t/${slug}/student/orders`, { packageId, method }),
+      api.post<OrderResult>(`/api/t/${slug}/student/orders`, {
+        packageId,
+        method,
+        promoCode: promoMap[packageId]?.code,
+      }),
     onSuccess: async (data) => {
       if (data.redirectUrl?.includes('/bayar/mock/')) {
         await api.post(`/api/t/${slug}/student/orders/${data.order.id}/mock-pay`)
@@ -420,13 +449,57 @@ export default function StudentDashboard() {
           {method !== 'snap' ? (
             <span className="text-[11px] text-ink-400">Halaman instruksi akan menampilkan nama {brandName}.</span>
           ) : null}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <label htmlFor="promo-code" className="text-xs font-semibold text-ink-600">
+              Kode promo
+            </label>
+            <input
+              id="promo-code"
+              className="input w-36 py-1.5 text-xs uppercase"
+              value={promoInput}
+              maxLength={24}
+              placeholder="HEMAT15"
+              onChange={(event) => {
+                setPromoInput(event.target.value.toUpperCase())
+                setPromoMap({})
+                setPromoError('')
+              }}
+            />
+            <Button
+              type="button"
+              variant="soft"
+              className="py-1.5 text-xs"
+              disabled={!data.packages.length || !promoInput.trim() || checkPromo.isPending}
+              onClick={() => {
+                checkPromo.mutate({ code: promoInput, packageIds: data.packages.map((pkg) => pkg.id) })
+              }}
+            >
+              {checkPromo.isPending ? 'Mengecek…' : 'Pakai'}
+            </Button>
+          </div>
+          {promoError ? <p className="w-full text-[11px] text-rose-600">{promoError}</p> : null}
+          {Object.keys(promoMap).length ? (
+            <p className="w-full text-[11px] text-emerald-700">
+              Promo {Object.values(promoMap)[0].code} aktif — diskon otomatis muncul di paket yang memenuhi syarat.
+            </p>
+          ) : null}
         </div>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {data.packages.map((pkg) => (
             <div key={pkg.id} className="card flex flex-col p-5">
               <p className="text-xs font-semibold uppercase tracking-wide text-brand-600">{pkg.examTitle}</p>
               <p className="mt-1 text-sm font-bold">{pkg.name}</p>
-              <p className="mt-3 text-2xl font-extrabold">{idr(pkg.priceIdr)}</p>
+              {promoMap[pkg.id] ? (
+                <>
+                  <p className="mt-3 text-xs text-ink-400 line-through">{idr(pkg.priceIdr)}</p>
+                  <p className="text-2xl font-extrabold text-emerald-700">{idr(promoMap[pkg.id].totalIdr)}</p>
+                  <p className="text-[11px] font-semibold text-emerald-700">
+                    {promoMap[pkg.id].code} · hemat {idr(promoMap[pkg.id].discountIdr)}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-3 text-2xl font-extrabold">{idr(pkg.priceIdr)}</p>
+              )}
               <p className="text-xs text-ink-500">
                 {pkg.durationDays} hari · {pkg.attemptLimit} percobaan
               </p>

@@ -4,6 +4,7 @@ import {
   CreditCard,
   LayoutDashboard,
   ListChecks,
+  Radio,
   ScrollText,
   Target,
   Wallet,
@@ -30,6 +31,7 @@ export function SuperLayout({
     { to: '/admin/skoring', label: t('nav.scoring'), icon: <Target size={17} /> },
     { to: '/admin/pesanan', label: t('nav.orders'), icon: <CreditCard size={17} /> },
     { to: '/admin/payout', label: t('nav.payouts'), icon: <Wallet size={17} /> },
+    { to: '/admin/monitoring', label: 'Monitoring ujian', icon: <Radio size={17} /> },
     { to: '/admin/audit', label: t('nav.audit'), icon: <ScrollText size={17} /> },
   ]
 

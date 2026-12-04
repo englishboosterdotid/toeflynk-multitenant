@@ -456,6 +456,9 @@ export const orders = pgTable(
     userId: text('user_id').notNull(),
     packageId: text('package_id').notNull(),
     amountIdr: integer('amount_idr').notNull(),
+    /** Potongan kode promo. Komisi dihitung dari amountIdr - discountIdr. */
+    discountIdr: integer('discount_idr').notNull().default(0),
+    promoCode: text('promo_code'),
     commissionBps: integer('commission_bps').notNull().default(500),
     commissionIdr: integer('commission_idr').notNull().default(0),
     resellerNetIdr: integer('reseller_net_idr').notNull().default(0),
@@ -474,6 +477,51 @@ export const orders = pgTable(
     tenantIdx: index('orders_tenant_idx').on(t.tenantId, t.status),
     userIdx: index('orders_user_idx').on(t.userId, t.status),
     providerIdx: index('orders_provider_idx').on(t.provider, t.providerRef),
+  }),
+)
+
+/**
+ * Kode promo milik tenant. `value` = basis poin untuk tipe percent
+ * (1500 = 15%), atau rupiah untuk tipe fixed.
+ */
+export const promoCodes = pgTable(
+  'promo_codes',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    code: text('code').notNull(),
+    type: text('type').$type<'percent' | 'fixed'>().notNull().default('percent'),
+    value: integer('value').notNull(),
+    minPurchaseIdr: integer('min_purchase_idr').notNull().default(0),
+    maxDiscountIdr: integer('max_discount_idr'),
+    usageLimit: integer('usage_limit'),
+    usageCount: integer('usage_count').notNull().default(0),
+    startsAt: ts('starts_at'),
+    expiresAt: ts('expires_at'),
+    status: text('status').$type<'active' | 'disabled'>().notNull().default('active'),
+    note: text('note'),
+    createdAt: created,
+  },
+  (t) => ({
+    codeIdx: uniqueIndex('promo_codes_code_idx').on(t.tenantId, t.code),
+    tenantIdx: index('promo_codes_tenant_idx').on(t.tenantId, t.status),
+  }),
+)
+
+export const promoRedemptions = pgTable(
+  'promo_redemptions',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    promoId: text('promo_id').notNull(),
+    orderId: text('order_id').notNull(),
+    userId: text('user_id').notNull(),
+    discountIdr: integer('discount_idr').notNull(),
+    createdAt: created,
+  },
+  (t) => ({
+    orderIdx: uniqueIndex('promo_redemptions_order_idx').on(t.orderId),
+    promoIdx: index('promo_redemptions_promo_idx').on(t.promoId),
   }),
 )
 

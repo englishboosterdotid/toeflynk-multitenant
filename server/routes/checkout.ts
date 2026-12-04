@@ -11,6 +11,7 @@ import type { AppEnv } from '../middleware/auth'
 import { rateLimit } from '../middleware/rate-limit'
 import { queueMail, setPasswordMail } from '../services/mail'
 import { createCharge, getProvider } from '../services/payment'
+import { PromoClaimError, claimPromo, normalizeCode, previewPromo } from '../services/promo'
 
 /**
  * Checkout tanpa akun (guest checkout).
@@ -26,6 +27,7 @@ import { createCharge, getProvider } from '../services/payment'
 export const checkoutRoutes = new Hono<AppEnv>()
 
 checkoutRoutes.use('/guest', rateLimit({ kind: 'PAYMENT', scope: 'checkout:guest' }))
+checkoutRoutes.use('/promo', rateLimit({ kind: 'PAYMENT', scope: 'checkout:promo' }))
 
 const guestSchema = z.object({
   packageId: z.string().min(3),
@@ -33,6 +35,7 @@ const guestSchema = z.object({
   email: z.string().email().max(160),
   phone: z.string().max(30).optional(),
   method: z.string().optional(),
+  promoCode: z.string().max(24).optional(),
 })
 
 /**
@@ -52,6 +55,31 @@ checkoutRoutes.get('/config', (c) => {
             : 'https://app.sandbox.midtrans.com/snap/snap.js',
         }
       : null,
+  })
+})
+
+/**
+ * Cek kode promo sebelum pembeli menekan bayar. Endpoint publik karena
+ * checkout guest tidak punya sesi; kode tidak memberi data tenant lain karena
+ * query-nya selalu dibatasi oleh tenant dari slug.
+ */
+checkoutRoutes.get('/promo/:code', async (c) => {
+  const tenant = c.get('tenant')!
+  const packageId = c.req.query('packageId') ?? ''
+  const [pkg] = await db
+    .select({ id: packages.id, priceIdr: packages.priceIdr })
+    .from(packages)
+    .where(and(eq(packages.id, packageId), eq(packages.tenantId, tenant.id), eq(packages.isActive, true)))
+    .limit(1)
+  if (!pkg) return c.json({ error: 'Paket tidak ditemukan' }, 404)
+
+  const check = await previewPromo(tenant.id, c.req.param('code'), pkg.priceIdr)
+  if (!check.ok) return c.json({ error: check.error }, 400)
+  return c.json({
+    code: normalizeCode(c.req.param('code')),
+    priceIdr: pkg.priceIdr,
+    discountIdr: check.discountIdr,
+    totalIdr: pkg.priceIdr - check.discountIdr,
   })
 })
 
@@ -143,33 +171,63 @@ checkoutRoutes.post('/guest', async (c) => {
     createdAccount = true
   }
 
+  // Kode promo dicek lebih dulu supaya pembeli mendapat pesan yang jelas
+  // sebelum akun/order dibuat. Klaim kuota tetap dilakukan di dalam transaksi.
+  const promoCode = body.promoCode ? normalizeCode(body.promoCode) : null
+  let discountIdr = 0
+  if (promoCode) {
+    const check = await previewPromo(tenant.id, promoCode, pkg.priceIdr)
+    if (!check.ok) return c.json({ error: check.error }, 400)
+    discountIdr = check.discountIdr
+  }
+  const amountIdr = pkg.priceIdr - discountIdr
+
   // Buat pesanan — sama persis dengan jalur siswa yang sudah login.
   const commissionBps = tenant.commissionBps
-  const commissionIdr = Math.round((pkg.priceIdr * commissionBps) / 10000)
+  const commissionIdr = Math.round((amountIdr * commissionBps) / 10000)
   const orderId = newId('ord')
   const invoiceNo = `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${orderId.slice(-6).toUpperCase()}`
   const provider = getProvider()
 
-  await db.insert(orders).values({
-    id: orderId,
-    invoiceNo,
-    tenantId: tenant.id,
-    userId,
-    packageId: pkg.id,
-    amountIdr: pkg.priceIdr,
-    commissionBps,
-    commissionIdr,
-    resellerNetIdr: pkg.priceIdr - commissionIdr,
-    status: 'pending',
-    provider: provider.name,
-    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-  })
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(orders).values({
+        id: orderId,
+        invoiceNo,
+        tenantId: tenant.id,
+        userId,
+        packageId: pkg.id,
+        amountIdr,
+        discountIdr,
+        promoCode,
+        commissionBps,
+        commissionIdr,
+        resellerNetIdr: amountIdr - commissionIdr,
+        status: 'pending',
+        provider: provider.name,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      })
+      if (promoCode) {
+        const claim = await claimPromo(tx, {
+          tenantId: tenant.id,
+          code: promoCode,
+          amountIdr: pkg.priceIdr,
+          userId,
+          orderId,
+        })
+        if (!claim.ok) throw new PromoClaimError(claim.error)
+      }
+    })
+  } catch (error) {
+    if (error instanceof PromoClaimError) return c.json({ error: error.message }, 409)
+    throw error
+  }
 
   const charge = await createCharge(
     {
       orderId,
       invoiceNo,
-      amountIdr: pkg.priceIdr,
+      amountIdr,
       customerName: body.name.trim(),
       customerEmail: email,
       description: `${pkg.name} — ${tenant.name}`,
@@ -212,7 +270,7 @@ checkoutRoutes.post('/guest', async (c) => {
 
   return c.json(
     {
-      order: { id: orderId, invoiceNo, amountIdr: pkg.priceIdr, status: charge.status, provider: provider.name },
+      order: { id: orderId, invoiceNo, amountIdr, discountIdr, promoCode, status: charge.status, provider: provider.name },
       mode: charge.mode,
       method: body.method ?? 'snap',
       redirectUrl: charge.redirectUrl,
