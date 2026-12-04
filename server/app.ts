@@ -61,8 +61,25 @@ app.route('/api/t/:slug/student', studentRoutes)
 
 app.route('/v', verifyPageRoutes)
 
+// Service worker must never be cached by the browser, otherwise deployments
+// can leave old caches active indefinitely.
+app.get('/sw.js', (c) =>
+  c.body(readFileSync('./public/sw.js', 'utf8'), 200, {
+    'Content-Type': 'application/javascript; charset=utf-8',
+    'Cache-Control': 'no-cache, no-store, must-revalidate',
+    'Service-Worker-Allowed': '/',
+  }),
+)
+app.get('/manifest.webmanifest', (c) =>
+  c.body(readFileSync('./public/manifest.webmanifest', 'utf8'), 200, {
+    'Content-Type': 'application/manifest+json; charset=utf-8',
+  }),
+)
+
 app.use('/assets/*', serveStatic({ root: './dist/client' }))
-app.use('/uploads/*', serveStatic({ root: './public' }))
+// public/ holds PWA assets and uploads; serveStatic passes through when the
+// file does not exist, so SPA routes below still work.
+app.use('*', serveStatic({ root: './public' }))
 app.use('/favicon.ico', serveStatic({ root: './dist/client' }))
 
 let shellCache: string | null = null
