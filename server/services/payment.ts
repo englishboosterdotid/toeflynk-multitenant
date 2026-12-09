@@ -76,6 +76,24 @@ export interface PaymentProvider {
   parseWebhook(headers: Headers, body: any): WebhookEvent | null
 }
 
+/**
+ * Midtrans mengirim notifikasi ke URL dashboard yang bersifat global per akun.
+ * `X-Override-Notification` membuat URL itu per transaksi, sehingga satu akun
+ * bisa dipakai banyak aplikasi tanpa webhook saling menimpa.
+ */
+export function midtransRequestHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    Authorization: `Basic ${Buffer.from(`${config.midtrans.serverKey}:`).toString('base64')}`,
+  }
+  const notificationUrl = new URL('/api/webhooks/midtrans', config.publicBaseUrl)
+  if (!['localhost', '127.0.0.1'].includes(notificationUrl.hostname)) {
+    headers['X-Override-Notification'] = notificationUrl.toString()
+  }
+  return headers
+}
+
 const mockProvider: PaymentProvider = {
   name: 'mock',
   async createCharge(input) {
@@ -104,11 +122,7 @@ const midtransProvider: PaymentProvider = {
       : 'https://app.sandbox.midtrans.com'
     const res = await fetch(`${base}/snap/v1/transactions`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: `Basic ${Buffer.from(`${config.midtrans.serverKey}:`).toString('base64')}`,
-      },
+      headers: midtransRequestHeaders(),
       body: JSON.stringify({
         transaction_details: { order_id: input.invoiceNo, gross_amount: input.amountIdr },
         customer_details: { first_name: input.customerName, email: input.customerEmail },
@@ -262,11 +276,7 @@ export async function createCoreCharge(input: ChargeInput, method: CoreMethod): 
   const base = config.midtrans.isProduction ? 'https://app.midtrans.com' : 'https://api.sandbox.midtrans.com'
   const res = await fetch(`${base}/v2/charge`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      Authorization: `Basic ${Buffer.from(`${config.midtrans.serverKey}:`).toString('base64')}`,
-    },
+    headers: midtransRequestHeaders(),
     body: JSON.stringify(coreChargeBody(method, input)),
     signal: AbortSignal.timeout(15_000),
   })

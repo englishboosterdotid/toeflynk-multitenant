@@ -14,6 +14,7 @@ interface CertificateTemplate {
   footer: string
   validityLabel: string
   numberPrefix: string
+  underTheAuspiecesOf: string | null
   logoUrl: string | null
   backgroundUrl: string | null
   fontFamily: 'sans' | 'serif'
@@ -131,6 +132,11 @@ export default function CertificatePage() {
                 <p className="flex items-center gap-1 font-semibold text-ink-700">
                   <BadgeCheck size={14} style={{ color: primary }} /> Sertifikat terverifikasi
                 </p>
+                {tmpl.underTheAuspiecesOf ? (
+                  <p className="mt-1 font-semibold text-ink-600">
+                    Under the Auspices of: {tmpl.underTheAuspiecesOf}
+                  </p>
+                ) : null}
                 <p className="mt-1">{tmpl.footer}</p>
                 <p className="mt-1 break-all font-mono text-[10px] text-ink-400">{data.verifyUrl}</p>
               </div>

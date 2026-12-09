@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { CORE_METHODS, coreChargeBody, isCoreMethod } from '../server/services/payment'
+import { config } from '../server/config'
+import { CORE_METHODS, coreChargeBody, isCoreMethod, midtransRequestHeaders } from '../server/services/payment'
 
 const input = {
   orderId: 'ord_1',
@@ -56,6 +57,32 @@ describe('coreChargeBody', () => {
     for (const cfg of Object.values(CORE_METHODS)) {
       expect(cfg.label.length).toBeGreaterThan(0)
       expect(cfg.steps.length).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('midtransRequestHeaders', () => {
+  test('memakai webhook Toeflynk per transaksi agar tidak tabrakan dengan app lain', () => {
+    const original = config.publicBaseUrl
+    try {
+      config.publicBaseUrl = 'https://toeflynk.englishbooster.id'
+      const headers = midtransRequestHeaders()
+      expect(headers['X-Override-Notification']).toBe(
+        'https://toeflynk.englishbooster.id/api/webhooks/midtrans',
+      )
+      expect(headers.Authorization?.startsWith('Basic ')).toBe(true)
+    } finally {
+      config.publicBaseUrl = original
+    }
+  })
+
+  test('tidak mengirim localhost ke Midtrans', () => {
+    const original = config.publicBaseUrl
+    try {
+      config.publicBaseUrl = 'http://localhost:3000'
+      expect(midtransRequestHeaders()['X-Override-Notification']).toBeUndefined()
+    } finally {
+      config.publicBaseUrl = original
     }
   })
 })

@@ -30,10 +30,17 @@ describe('certificate template normalization', () => {
     expect(template.showQr).toBe(false)
     expect(template.numberPrefix).toBe('LPK')
     expect(template.logoUrl).toBeNull()
+    expect(template.underTheAuspiecesOf).toBe('English Booster')
   })
 
   test('showSerial defaultnya tetap aktif', () => {
-    expect(normalizeCertificateTemplate({}).showSerial).toBe(true)
+    const template = normalizeCertificateTemplate({})
+    expect(template.showSerial).toBe(true)
+    expect(template.underTheAuspiecesOf).toBe('English Booster')
+  })
+
+  test('underTheAuspiecesOf bisa dikosongkan secara eksplisit', () => {
+    expect(normalizeCertificateTemplate({ underTheAuspiecesOf: '' }).underTheAuspiecesOf).toBeNull()
   })
 })
 

@@ -165,6 +165,9 @@ verifyPageRoutes.get('/:code', async (c) => {
   <div class="brand"><span class="dot"></span>${esc(found?.tenant.name ?? 'Toeflynk')}</div>
   <h1>${esc(template?.title ?? 'Verifikasi Sertifikat')}</h1>
   ${body}
-  <footer><span>${esc(template?.validityLabel ?? 'Diverifikasi oleh Toeflynk')}</span><span>${esc(config.publicBaseUrl)}</span></footer>
+  <footer>
+    <span>${esc(template?.underTheAuspiecesOf ? `Under the Auspices of: ${template.underTheAuspiecesOf}` : template?.validityLabel ?? 'Diverifikasi oleh Toeflynk')}</span>
+    <span>${esc(config.publicBaseUrl)}</span>
+  </footer>
 </main></body></html>`)
 })

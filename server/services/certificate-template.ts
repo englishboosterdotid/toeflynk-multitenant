@@ -15,6 +15,8 @@ export interface CertificateTemplate {
   footer: string
   validityLabel: string
   numberPrefix: string
+  /** Brand induk/default dari repo lama, mis. "English Booster". */
+  underTheAuspiecesOf: string | null
   logoUrl: string | null
   backgroundUrl: string | null
   fontFamily: 'sans' | 'serif'
@@ -30,6 +32,7 @@ export const DEFAULT_CERTIFICATE_TEMPLATE: CertificateTemplate = {
   footer: 'Pindai QR atau kunjungi tautan berikut untuk memverifikasi keaslian sertifikat ini.',
   validityLabel: 'Berlaku sebagai bukti hasil simulasi',
   numberPrefix: 'TLK',
+  underTheAuspiecesOf: 'English Booster',
   logoUrl: null,
   backgroundUrl: null,
   fontFamily: 'sans',
@@ -50,6 +53,12 @@ export function normalizeCertificateTemplate(input: unknown): CertificateTemplat
     footer: text(value.footer, DEFAULT_CERTIFICATE_TEMPLATE.footer, 240),
     validityLabel: text(value.validityLabel, DEFAULT_CERTIFICATE_TEMPLATE.validityLabel, 160),
     numberPrefix: text(value.numberPrefix, DEFAULT_CERTIFICATE_TEMPLATE.numberPrefix, 12).toUpperCase(),
+    underTheAuspiecesOf:
+      value.underTheAuspiecesOf === undefined
+        ? DEFAULT_CERTIFICATE_TEMPLATE.underTheAuspiecesOf
+        : typeof value.underTheAuspiecesOf === 'string' && value.underTheAuspiecesOf.trim()
+          ? value.underTheAuspiecesOf.trim().slice(0, 120)
+          : null,
     logoUrl: typeof value.logoUrl === 'string' && value.logoUrl.trim() ? value.logoUrl.trim().slice(0, 500) : null,
     backgroundUrl:
       typeof value.backgroundUrl === 'string' && value.backgroundUrl.trim()

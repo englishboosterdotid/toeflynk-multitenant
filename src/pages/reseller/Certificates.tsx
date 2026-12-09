@@ -41,6 +41,7 @@ interface CertificateTemplate {
   footer: string
   validityLabel: string
   numberPrefix: string
+  underTheAuspiecesOf: string | null
   logoUrl: string | null
   backgroundUrl: string | null
   fontFamily: 'sans' | 'serif'
@@ -193,6 +194,14 @@ export default function ResellerCertificates() {
               </Field>
               <Field label="Prefiks nomor">
                 <Input value={form.numberPrefix} onChange={set('numberPrefix')} disabled={!templateQuery.data?.canCustomize} />
+              </Field>
+              <Field label="Under the Auspices of" hint="Kosongkan untuk menyembunyikan label ini.">
+                <Input
+                  value={form.underTheAuspiecesOf ?? ''}
+                  onChange={set('underTheAuspiecesOf')}
+                  disabled={!templateQuery.data?.canCustomize}
+                  placeholder="English Booster"
+                />
               </Field>
               <Field label="Kalimat pembuka" className="sm:col-span-2">
                 <Input value={form.body} onChange={set('body')} disabled={!templateQuery.data?.canCustomize} />
