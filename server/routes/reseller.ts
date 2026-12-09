@@ -32,6 +32,7 @@ import {
   siteRevisions,
   notifications,
   passwordResets,
+  studentProfiles,
   supportMessages,
   supportTickets,
   tenantMembers,
@@ -43,6 +44,12 @@ import {
 import { sha256 } from '../lib/crypto'
 import { newId, newToken } from '../lib/ids'
 import { normalizeAffiliateCode } from '../services/affiliate'
+import { tenantAnalytics } from '../services/analytics'
+import {
+  CertificateTemplateError,
+  getCertificateTemplate,
+  saveCertificateTemplate,
+} from '../services/certificate-template'
 import {
   affiliatePayoutBalances,
   listTenantAffiliatePayouts,
@@ -165,40 +172,155 @@ resellerRoutes.get('/overview', async (c) => {
   })
 })
 
+/* ----------------------------- analitik ---------------------------- */
+
+resellerRoutes.get('/analytics', async (c) => {
+  const tenant = tenantOf(c)
+  const examId = c.req.query('examId') || undefined
+  return c.json(await tenantAnalytics(tenant.id, examId))
+})
+
 /* ------------------------------ siswa ------------------------------ */
+
+async function loadTenantStudents(tenantId: string) {
+  const rows = await db
+    .select({ user: users, joinedAt: tenantMembers.createdAt, profile: studentProfiles })
+    .from(tenantMembers)
+    .innerJoin(users, eq(users.id, tenantMembers.userId))
+    .leftJoin(
+      studentProfiles,
+      and(eq(studentProfiles.tenantId, tenantId), eq(studentProfiles.userId, users.id)),
+    )
+    .where(and(eq(tenantMembers.tenantId, tenantId), eq(tenantMembers.role, 'student')))
+    .orderBy(desc(tenantMembers.createdAt))
+
+  const [attemptRows, spendRows] = await Promise.all([
+    db
+      .select({
+        userId: attempts.userId,
+        n: sql<number>`count(*)::int`,
+        last: sql<string>`max(${attempts.startedAt})`,
+      })
+      .from(attempts)
+      .where(eq(attempts.tenantId, tenantId))
+      .groupBy(attempts.userId),
+    db
+      .select({
+        userId: orders.userId,
+        total: sql<number>`coalesce(sum(${orders.amountIdr} - ${orders.discountIdr}), 0)::int`,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(orders)
+      .where(and(eq(orders.tenantId, tenantId), inArray(orders.status, ['paid', 'fulfilled'])))
+      .groupBy(orders.userId),
+  ])
+
+  const attemptMap = new Map(attemptRows.map((row) => [row.userId, row]))
+  const spendMap = new Map(spendRows.map((row) => [row.userId, row]))
+
+  return rows.map(({ user, joinedAt, profile }) => ({
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    phone: user.phone,
+    status: user.status,
+    joinedAt,
+    attempts: attemptMap.get(user.id)?.n ?? 0,
+    lastAttemptAt: attemptMap.get(user.id)?.last ?? null,
+    lifetimeSpendIdr: spendMap.get(user.id)?.total ?? 0,
+    paidOrders: spendMap.get(user.id)?.count ?? 0,
+    tags: profile?.tags ?? [],
+    note: profile?.note ?? '',
+    source: profile?.source ?? '',
+    lastContactedAt: profile?.lastContactedAt ?? null,
+  }))
+}
 
 resellerRoutes.get('/students', async (c) => {
   const tenant = tenantOf(c)
-  const rows = await db
-    .select({ user: users, joinedAt: tenantMembers.createdAt })
-    .from(tenantMembers)
-    .innerJoin(users, eq(users.id, tenantMembers.userId))
-    .where(and(eq(tenantMembers.tenantId, tenant.id), eq(tenantMembers.role, 'student')))
-    .orderBy(desc(tenantMembers.createdAt))
+  return c.json({ students: await loadTenantStudents(tenant.id) })
+})
 
-  const attemptRows = await db
-    .select({
-      userId: attempts.userId,
-      n: sql<number>`count(*)::int`,
-      last: sql<string>`max(${attempts.startedAt})`,
-    })
-    .from(attempts)
-    .where(eq(attempts.tenantId, tenant.id))
-    .groupBy(attempts.userId)
-  const map = new Map(attemptRows.map((r) => [r.userId, r]))
+const csvCell = (value: unknown) => {
+  const text = value == null ? '' : String(value)
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
 
-  return c.json({
-    students: rows.map(({ user, joinedAt }) => ({
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      phone: user.phone,
-      status: user.status,
-      joinedAt,
-      attempts: map.get(user.id)?.n ?? 0,
-      lastAttemptAt: map.get(user.id)?.last ?? null,
-    })),
+resellerRoutes.get('/students/export', async (c) => {
+  const tenant = tenantOf(c)
+  const students = await loadTenantStudents(tenant.id)
+  const headers = ['nama', 'email', 'telepon', 'status', 'bergabung', 'attempt', 'pesanan_lunas', 'total_belanja', 'tag', 'sumber', 'catatan']
+  const rows = students.map((student) => [
+    student.name,
+    student.email,
+    student.phone ?? '',
+    student.status,
+    student.joinedAt instanceof Date ? student.joinedAt.toISOString() : student.joinedAt,
+    student.attempts,
+    student.paidOrders,
+    student.lifetimeSpendIdr,
+    student.tags.join(';'),
+    student.source,
+    student.note,
+  ])
+  const csv = '\uFEFF' + [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
+  return c.body(csv, 200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="peserta-${tenant.slug}.csv"`,
   })
+})
+
+resellerRoutes.patch('/students/:id/crm', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const body = z
+    .object({
+      tags: z.array(z.string().min(1).max(24)).max(12).optional(),
+      note: z.string().max(2000).optional(),
+      source: z.string().max(80).optional(),
+      lastContactedAt: z.string().datetime().nullable().optional(),
+    })
+    .parse(await c.req.json())
+
+  const [member] = await db
+    .select({ id: tenantMembers.id })
+    .from(tenantMembers)
+    .where(
+      and(
+        eq(tenantMembers.tenantId, tenant.id),
+        eq(tenantMembers.userId, c.req.param('id')),
+        eq(tenantMembers.role, 'student'),
+      ),
+    )
+    .limit(1)
+  if (!member) return c.json({ error: 'Peserta tidak ditemukan' }, 404)
+
+  const patch: Record<string, any> = {
+    tags: body.tags ?? [],
+    note: body.note ?? null,
+    source: body.source ?? null,
+    updatedBy: user.id,
+    updatedAt: new Date(),
+  }
+  if (body.lastContactedAt !== undefined) {
+    patch.lastContactedAt = body.lastContactedAt ? new Date(body.lastContactedAt) : null
+  }
+
+  const [profile] = await db
+    .insert(studentProfiles)
+    .values({
+      tenantId: tenant.id,
+      userId: c.req.param('id'),
+      lastContactedAt: null,
+      ...patch,
+    })
+    .onConflictDoUpdate({
+      target: [studentProfiles.tenantId, studentProfiles.userId],
+      set: patch,
+    })
+    .returning()
+
+  return c.json({ profile })
 })
 
 /* ------------------------------ paket ------------------------------ */
@@ -598,6 +720,21 @@ resellerRoutes.post('/attempts/:id/grade', async (c) => {
 
   const result = await finalizeAttempt(attempt.id, { force: true })
   return c.json({ ok: true, result })
+})
+
+resellerRoutes.get('/certificate-template', async (c) => {
+  const tenant = tenantOf(c)
+  return c.json(await getCertificateTemplate(tenant.id))
+})
+
+resellerRoutes.patch('/certificate-template', async (c) => {
+  const tenant = tenantOf(c)
+  try {
+    return c.json(await saveCertificateTemplate(tenant.id, await c.req.json()))
+  } catch (err) {
+    if (err instanceof CertificateTemplateError) return c.json({ error: err.message }, err.status)
+    throw err
+  }
 })
 
 resellerRoutes.get('/certificates', async (c) => {

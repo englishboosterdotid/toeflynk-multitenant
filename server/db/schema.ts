@@ -1019,6 +1019,29 @@ export const notifications = pgTable(
   }),
 )
 
+/**
+ * Data CRM internal tenant untuk peserta. Dipisah dari `users` karena
+ * catatan/tag tidak boleh terlihat oleh tenant lain walaupun orangnya sama.
+ */
+export const studentProfiles = pgTable(
+  'student_profiles',
+  {
+    tenantId: text('tenant_id').notNull(),
+    userId: text('user_id').notNull(),
+    tags: text('tags').array().notNull().default([]),
+    note: text('note'),
+    source: text('source'),
+    lastContactedAt: ts('last_contacted_at'),
+    updatedBy: text('updated_by'),
+    createdAt: created,
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => ({
+    uniq: uniqueIndex('student_profiles_uniq').on(t.tenantId, t.userId),
+    tenantIdx: index('student_profiles_tenant_idx').on(t.tenantId, t.updatedAt),
+  }),
+)
+
 export type User = typeof users.$inferSelect
 export type Tenant = typeof tenants.$inferSelect
 export type Exam = typeof exams.$inferSelect

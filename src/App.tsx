@@ -17,7 +17,9 @@ import ResultPage from './pages/student/ResultPage'
 import ReviewPage from './pages/student/ReviewPage'
 import CertificatePage from './pages/student/CertificatePage'
 import StudentSupport from './pages/student/SupportPage'
+import StudentLeaderboard from './pages/student/LeaderboardPage'
 import ResellerOverview from './pages/reseller/Overview'
+import ResellerAnalytics from './pages/reseller/Analytics'
 import ResellerExams from './pages/reseller/Exams'
 import ResellerPackages from './pages/reseller/Packages'
 import ResellerPromos from './pages/reseller/Promos'
@@ -295,12 +297,28 @@ export default function App() {
             </RequireStudent>
           }
         />
+        <Route
+          path="/:slug/app/papan-peringkat"
+          element={
+            <RequireStudent>
+              <StudentLeaderboard />
+            </RequireStudent>
+          }
+        />
 
         <Route
           path="/:slug/admin"
           element={
             <RequireStaff>
               <ResellerOverview />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/analitik"
+          element={
+            <RequireStaff>
+              <ResellerAnalytics />
             </RequireStaff>
           }
         />

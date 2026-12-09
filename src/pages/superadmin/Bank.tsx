@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, Download, FileText, Headphones, Image as ImageIcon, Pencil, Plus, Trash2, Upload, XCircle } from 'lucide-react'
+import { CheckCircle2, Download, FileText, Headphones, Image as ImageIcon, Pencil, Plus, RotateCcw, Trash2, Upload, XCircle } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { Alert, Badge, Button, Field, Input, Modal, Select, Spinner, Tabs, Textarea } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -55,6 +55,15 @@ interface Group {
   position: number
 }
 
+interface RestoreResult {
+  ok: boolean
+  dryRun: boolean
+  questions: number
+  groups: number
+  skipped: number
+  issues: { line: number; message: string }[]
+}
+
 const blankQuestion = {
   familyId: '',
   groupId: '',
@@ -89,7 +98,12 @@ export default function SuperBank() {
   const [importCsv, setImportCsv] = useState('')
   const [importFileName, setImportFileName] = useState('')
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
+  const [restoreOpen, setRestoreOpen] = useState(false)
+  const [restoreCsv, setRestoreCsv] = useState('')
+  const [restoreFileName, setRestoreFileName] = useState('')
+  const [restoreResult, setRestoreResult] = useState<RestoreResult | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const restoreInput = useRef<HTMLInputElement>(null)
 
   const families = useQuery({
     queryKey: ['super-families'],
@@ -180,6 +194,22 @@ export default function SuperBank() {
     setImportCsv(await file.text())
   }
 
+  const readBackup = async (file: File) => {
+    setRestoreFileName(file.name)
+    setRestoreResult(null)
+    setRestoreCsv(await file.text())
+  }
+
+  const runRestore = useMutation({
+    mutationFn: (dryRun: boolean) =>
+      api.post<RestoreResult>('/api/admin/bank/restore', { csv: restoreCsv, dryRun }),
+    onSuccess: (result) => {
+      setRestoreResult(result)
+      if (result.ok && !result.dryRun) refresh()
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal memulihkan CSV'),
+  })
+
   const openCreate = () => {
     setForm({ ...blankQuestion, familyId: familyId || families.data?.families[0]?.id || '' })
     setCreating(true)
@@ -228,7 +258,17 @@ export default function SuperBank() {
           </Select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={`/api/admin/bank/export${familyId ? `?familyId=${encodeURIComponent(familyId)}` : ''}`}
+            className="btn-ghost"
+            download
+          >
+            <Download size={15} /> Ekspor
+          </a>
+          <Button variant="ghost" onClick={() => setRestoreOpen(true)}>
+            <RotateCcw size={15} /> Pulihkan
+          </Button>
           <Button variant="ghost" onClick={() => setImportOpen(true)}>
             <Upload size={15} /> Impor CSV
           </Button>
@@ -624,6 +664,103 @@ export default function SuperBank() {
           ) : null}
 
           {error ? <Alert tone="error">{error}</Alert> : null}
+        </div>
+      </Modal>
+
+      {/* restore modal */}
+      <Modal
+        open={restoreOpen}
+        onClose={() => {
+          setRestoreOpen(false)
+          setRestoreResult(null)
+        }}
+        title="Pulihkan bank soal dari backup"
+        wide
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRestoreOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => runRestore.mutate(true)}
+              disabled={runRestore.isPending || restoreCsv.trim().length === 0}
+            >
+              {runRestore.isPending ? 'Memeriksa…' : 'Validasi dulu'}
+            </Button>
+            <Button
+              onClick={() => runRestore.mutate(false)}
+              disabled={runRestore.isPending || restoreCsv.trim().length === 0 || (restoreResult ? !restoreResult.ok : false)}
+            >
+              <RotateCcw size={14} /> Pulihkan
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Alert tone="info">
+            Backup menyimpan <b>id soal dan id grup</b> supaya riwayat attempt tetap terbaca. Pemulihan hanya menimpa
+            baris yang ada di file; soal yang tidak ikut disalin tidak akan dihapus.
+          </Alert>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={restoreInput}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) void readBackup(file)
+              }}
+            />
+            <Button variant="ghost" onClick={() => restoreInput.current?.click()}>
+              <FileText size={14} /> Pilih file backup
+            </Button>
+            {restoreFileName ? <span className="text-xs text-ink-500">{restoreFileName}</span> : null}
+          </div>
+          <Field label="Isi backup CSV" hint="Hasil dari tombol Ekspor.">
+            <Textarea
+              value={restoreCsv}
+              onChange={(e) => {
+                setRestoreCsv(e.target.value)
+                setRestoreResult(null)
+              }}
+              className="min-h-40 font-mono text-[11px]"
+              placeholder="id,family,group_id,stem,correct,…"
+            />
+          </Field>
+          {restoreResult ? (
+            <div className="rounded-xl border border-ink-200 bg-ink-50/60 p-3">
+              <div className="flex items-center gap-2">
+                {restoreResult.ok ? (
+                  <CheckCircle2 size={16} className="text-emerald-600" />
+                ) : (
+                  <XCircle size={16} className="text-rose-600" />
+                )}
+                <p className="text-xs font-bold text-ink-800">
+                  {restoreResult.ok
+                    ? restoreResult.dryRun
+                      ? 'Validasi lolos — siap dipulihkan'
+                      : 'Pemulihan selesai'
+                    : `Ditemukan ${restoreResult.issues.length} masalah — belum ada yang ditulis`}
+                </p>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2 text-[11px] text-ink-600">
+                <div><span className="font-bold text-ink-900">{restoreResult.questions}</span> soal</div>
+                <div><span className="font-bold text-ink-900">{restoreResult.groups}</span> grup</div>
+                <div><span className="font-bold text-ink-900">{restoreResult.skipped}</span> dilewati</div>
+              </div>
+              {restoreResult.issues.length ? (
+                <ul className="mt-2 max-h-40 space-y-1 overflow-auto">
+                  {restoreResult.issues.map((issue, index) => (
+                    <li key={index} className="text-[11px] text-rose-700">
+                      Baris {issue.line}: {issue.message}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </Modal>
     </SuperLayout>

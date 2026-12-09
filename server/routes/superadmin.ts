@@ -29,6 +29,7 @@ import { buildKey, putObject, validateUpload } from '../lib/storage'
 import { requireSuperadmin } from '../middleware/auth'
 import type { AppEnv } from '../middleware/auth'
 import { rateLimit } from '../middleware/rate-limit'
+import { exportBankCsv, restoreBankCsv } from '../services/bank-backup'
 import { importQuestionCsv, importTemplateCsv } from '../services/bank-import'
 import {
   AffiliatePayoutError,
@@ -44,6 +45,7 @@ import { TIERS, TIER_LABEL, setTenantTier, type Tier } from '../services/tiers'
 export const superRoutes = new Hono<AppEnv>()
 superRoutes.use('*', requireSuperadmin)
 superRoutes.use('/bank/import', rateLimit({ kind: 'STRICT', scope: 'admin:import' }))
+superRoutes.use('/bank/restore', rateLimit({ kind: 'STRICT', scope: 'admin:restore' }))
 
 /** Snapshot sekali — dipakai fallback bila browser tidak mendukung SSE. */
 superRoutes.get('/monitoring', async (c) => c.json(await monitoringSnapshot()))
@@ -454,6 +456,30 @@ superRoutes.post('/bank/import', async (c) => {
   const result = await importQuestionCsv(body.csv, { dryRun: body.dryRun, defaultFamilyId: body.familyId })
   // Always 200 — a validation report is a successful response, not a transport error.
   return c.json(result)
+})
+
+/** Stable-ID backup so a restore cannot break historical attempt references. */
+superRoutes.get('/bank/export', async (c) => {
+  const familyId = c.req.query('familyId') || undefined
+  const status = c.req.query('status') || undefined
+  const result = await exportBankCsv({ familyId, status })
+  const suffix = familyId ? `-${familyId}` : ''
+  return c.body(result.csv, 200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="toeflynk-bank${suffix}.csv"`,
+    'X-Question-Count': String(result.count),
+  })
+})
+
+/** Upsert from a full backup. `dryRun` validates without writing. */
+superRoutes.post('/bank/restore', async (c) => {
+  const body = z
+    .object({
+      csv: z.string().min(1).max(12_000_000),
+      dryRun: z.boolean().default(false),
+    })
+    .parse(await c.req.json())
+  return c.json(await restoreBankCsv(body.csv, body.dryRun))
 })
 
 const bankSchema = z.object({

@@ -4,6 +4,7 @@ import { config } from '../config'
 import { db } from '../db/client'
 import { exams, packages, siteDocuments, tenants } from '../db/schema'
 import { findCertificate } from '../services/certificate'
+import { getCertificateTemplate } from '../services/certificate-template'
 import { qrPngBuffer, verifyUrl } from '../services/qr'
 import type { AppEnv } from '../middleware/auth'
 
@@ -88,6 +89,7 @@ publicRoutes.get('/verify/:code', async (c) => {
     revokedReason: found.cert.revokedReason,
     issuer: found.tenant.name,
     verifyUrl: verifyUrl(found.cert.verifyCode),
+    certificateTemplate: (await getCertificateTemplate(found.tenant.id)).template,
   })
 })
 
@@ -107,6 +109,7 @@ verifyPageRoutes.get('/:code', async (c) => {
   const code = c.req.param('code')
   const found = await findCertificate(code)
   const primary = found?.tenant.brandJson?.primary ?? '#1d4ed8'
+  const template = found ? (await getCertificateTemplate(found.tenant.id)).template : null
 
   const body = found
     ? `
@@ -160,8 +163,8 @@ verifyPageRoutes.get('/:code', async (c) => {
 </style></head>
 <body><main class="card">
   <div class="brand"><span class="dot"></span>${esc(found?.tenant.name ?? 'Toeflynk')}</div>
-  <h1>Verifikasi Sertifikat</h1>
+  <h1>${esc(template?.title ?? 'Verifikasi Sertifikat')}</h1>
   ${body}
-  <footer><span>Diverifikasi oleh Toeflynk</span><span>${esc(config.publicBaseUrl)}</span></footer>
+  <footer><span>${esc(template?.validityLabel ?? 'Diverifikasi oleh Toeflynk')}</span><span>${esc(config.publicBaseUrl)}</span></footer>
 </main></body></html>`)
 })

@@ -32,6 +32,8 @@ import { requireTenantMember } from '../middleware/auth'
 import { rateLimit } from '../middleware/rate-limit'
 import { clientIp } from '../lib/session'
 import { resolveAffiliate } from '../services/affiliate'
+import { tenantLeaderboard } from '../services/analytics'
+import { getCertificateTemplate } from '../services/certificate-template'
 import { issueCertificate } from '../services/certificate'
 import { CORE_METHODS, createCharge, getProvider, fulfillOrder, type CoreMethod } from '../services/payment'
 import { reconcileOrder } from '../services/reconcile'
@@ -103,6 +105,14 @@ studentRoutes.get('/catalog', async (c) => {
       status: e.status,
     })),
   })
+})
+
+studentRoutes.get('/leaderboard', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const examId = c.req.query('examId') || undefined
+  const limit = Math.min(100, Math.max(1, Number(c.req.query('limit')) || 20))
+  return c.json(await tenantLeaderboard(tenant.id, user.id, examId, limit))
 })
 
 studentRoutes.get('/attempts', async (c) => {
@@ -518,6 +528,7 @@ studentRoutes.get('/certificate/:serial', async (c) => {
     qr: await qrDataUrl(verifyUrl(row.verifyCode)),
     verifyUrl: verifyUrl(row.verifyCode),
     tenant: { name: tenant.name, logoUrl: tenant.logoUrl, brand: tenant.brandJson },
+    certificateTemplate: (await getCertificateTemplate(tenant.id)).template,
   })
 })
 

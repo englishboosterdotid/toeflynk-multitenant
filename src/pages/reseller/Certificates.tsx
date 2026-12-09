@@ -1,9 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, ExternalLink, QrCode, Search } from 'lucide-react'
-import { useState } from 'react'
+import { Ban, Check, ExternalLink, Image as ImageIcon, Loader2, QrCode, Search, Upload } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Spinner, StatusBadge } from '../../components/ui'
-import { api } from '../../lib/api'
+import {
+  Alert,
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  Modal,
+  Select,
+  Spinner,
+  StatusBadge,
+  Tabs,
+  Textarea,
+} from '../../components/ui'
+import { api, uploadFile } from '../../lib/api'
 import { dateOnly } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
 import { ResellerLayout } from './ResellerLayout'
@@ -20,20 +33,57 @@ interface CertificateRow {
   revokedReason: string | null
 }
 
+interface CertificateTemplate {
+  title: string
+  subtitle: string
+  awardLabel: string
+  body: string
+  footer: string
+  validityLabel: string
+  numberPrefix: string
+  logoUrl: string | null
+  backgroundUrl: string | null
+  fontFamily: 'sans' | 'serif'
+  showQr: boolean
+  showSerial: boolean
+}
+
+interface TemplateData {
+  template: CertificateTemplate
+  tier: string
+  canCustomize: boolean
+}
+
 export default function ResellerCertificates() {
   const { slug = '' } = useParams()
   const { t } = useI18n()
   const queryClient = useQueryClient()
 
+  const [tab, setTab] = useState<'list' | 'template'>('list')
   const [query, setQuery] = useState('')
   const [revoking, setRevoking] = useState<CertificateRow | null>(null)
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+  const [uploading, setUploading] = useState<'logo' | 'background' | null>(null)
+  const [form, setForm] = useState<CertificateTemplate | null>(null)
+  const logoInput = useRef<HTMLInputElement>(null)
+  const backgroundInput = useRef<HTMLInputElement>(null)
 
   const { data, isLoading } = useQuery({
     queryKey: ['reseller-certificates', slug],
     queryFn: () => api.get<{ certificates: CertificateRow[] }>(`/api/t/${slug}/admin/certificates`),
   })
+
+  const templateQuery = useQuery({
+    queryKey: ['reseller-certificate-template', slug],
+    queryFn: () => api.get<TemplateData>(`/api/t/${slug}/admin/certificate-template`),
+    enabled: tab === 'template',
+  })
+
+  useEffect(() => {
+    if (templateQuery.data?.template) setForm(templateQuery.data.template)
+  }, [templateQuery.data])
 
   const revoke = useMutation({
     mutationFn: () => api.post(`/api/t/${slug}/admin/certificates/${revoking?.id}/revoke`, { reason }),
@@ -46,6 +96,29 @@ export default function ResellerCertificates() {
     onError: (err) => setError(err instanceof Error ? err.message : 'Gagal mencabut sertifikat'),
   })
 
+  const save = useMutation({
+    mutationFn: () => api.patch(`/api/t/${slug}/admin/certificate-template`, form),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['reseller-certificate-template', slug] })
+      setSaved(true)
+      setError('')
+      window.setTimeout(() => setSaved(false), 2500)
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menyimpan template'),
+  })
+
+  const upload = async (file: File, field: 'logo' | 'background') => {
+    setUploading(field)
+    try {
+      const result = await uploadFile(`/api/t/${slug}/admin/uploads`, file)
+      setForm((previous) => (previous ? { ...previous, [`${field}Url`]: result.url } : previous))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengunggah gambar')
+    } finally {
+      setUploading(null)
+    }
+  }
+
   if (isLoading) return <Spinner label={t('common.loading')} />
 
   const rows = (data?.certificates ?? []).filter((row) => {
@@ -54,17 +127,170 @@ export default function ResellerCertificates() {
     return row.holderName.toLowerCase().includes(needle) || row.serial.toLowerCase().includes(needle)
   })
 
+  const set = (key: keyof CertificateTemplate) => (
+    event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
+  ) => {
+    const value = event.target.value
+    setForm((previous) =>
+      previous
+        ? {
+            ...previous,
+            [key]: key === 'showQr' || key === 'showSerial' ? value === 'true' : value,
+          }
+        : previous,
+    )
+  }
+
   return (
-    <ResellerLayout slug={slug} title={`${t('reseller.certificates')} · ${slug}`} subtitle="Terbitkan, verifikasi, dan cabut sertifikat">
+    <ResellerLayout slug={slug} title={`${t('reseller.certificates')} · ${slug}`} subtitle="Terbitkan, verifikasi, dan sesuaikan sertifikat">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="relative w-full max-w-xs">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama atau nomor seri…" className="pl-9" />
-        </div>
-        <p className="text-xs font-semibold text-ink-500">{rows.length} sertifikat</p>
+        <Tabs
+          tabs={[
+            { id: 'list' as const, label: 'Sertifikat', count: rows.length },
+            { id: 'template' as const, label: 'Template' },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+        {tab === 'list' ? (
+          <div className="relative w-full max-w-xs">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama atau nomor seri…" className="pl-9" />
+          </div>
+        ) : null}
       </div>
 
-      {rows.length === 0 ? (
+      {tab === 'template' ? (
+        templateQuery.isLoading || !form ? (
+          <Spinner label={t('common.loading')} />
+        ) : (
+          <div className="card max-w-3xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-ink-900">Tampilan sertifikat</h2>
+                <p className="mt-0.5 text-xs text-ink-500">Dipakai pada halaman sertifikat peserta dan halaman verifikasi publik.</p>
+              </div>
+              <Badge tone={templateQuery.data?.canCustomize ? 'green' : 'slate'}>
+                Paket {templateQuery.data?.tier ?? 'free'}
+              </Badge>
+            </div>
+
+            {!templateQuery.data?.canCustomize ? (
+              <div className="mt-4">
+                <Alert tone="warn">Kustom template tersedia mulai paket Starter. Buka menu Langganan untuk mengaktifkan.</Alert>
+              </div>
+            ) : null}
+
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              <Field label="Judul utama">
+                <Input value={form.title} onChange={set('title')} disabled={!templateQuery.data?.canCustomize} />
+              </Field>
+              <Field label="Subtitle lembaga">
+                <Input value={form.subtitle} onChange={set('subtitle')} disabled={!templateQuery.data?.canCustomize} />
+              </Field>
+              <Field label="Label penerima">
+                <Input value={form.awardLabel} onChange={set('awardLabel')} disabled={!templateQuery.data?.canCustomize} />
+              </Field>
+              <Field label="Prefiks nomor">
+                <Input value={form.numberPrefix} onChange={set('numberPrefix')} disabled={!templateQuery.data?.canCustomize} />
+              </Field>
+              <Field label="Kalimat pembuka" className="sm:col-span-2">
+                <Input value={form.body} onChange={set('body')} disabled={!templateQuery.data?.canCustomize} />
+              </Field>
+              <Field label="Catatan verifikasi" className="sm:col-span-2">
+                <Textarea value={form.footer} onChange={set('footer')} disabled={!templateQuery.data?.canCustomize} />
+              </Field>
+              <Field label="Label keberlakuan" className="sm:col-span-2">
+                <Input value={form.validityLabel} onChange={set('validityLabel')} disabled={!templateQuery.data?.canCustomize} />
+              </Field>
+              <Field label="Font">
+                <Select value={form.fontFamily} onChange={set('fontFamily')} disabled={!templateQuery.data?.canCustomize}>
+                  <option value="sans">Sans-serif</option>
+                  <option value="serif">Serif</option>
+                </Select>
+              </Field>
+              <Field label="Tampilkan QR">
+                <Select value={String(form.showQr)} onChange={set('showQr')} disabled={!templateQuery.data?.canCustomize}>
+                  <option value="true">Ya</option>
+                  <option value="false">Tidak</option>
+                </Select>
+              </Field>
+              <Field label="Tampilkan nomor seri">
+                <Select value={String(form.showSerial)} onChange={set('showSerial')} disabled={!templateQuery.data?.canCustomize}>
+                  <option value="true">Ya</option>
+                  <option value="false">Tidak</option>
+                </Select>
+              </Field>
+              <Field label="Logo sertifikat" hint="Kosongkan untuk memakai logo lembaga.">
+                <div className="flex items-center gap-2">
+                  <Input value={form.logoUrl ?? ''} onChange={set('logoUrl')} disabled={!templateQuery.data?.canCustomize} />
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    onClick={() => logoInput.current?.click()}
+                    disabled={!templateQuery.data?.canCustomize || uploading !== null}
+                  >
+                    {uploading === 'logo' ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
+                  </Button>
+                </div>
+              </Field>
+              <Field label="Gambar latar" hint="Opsional, akan ditampilkan sangat tipis.">
+                <div className="flex items-center gap-2">
+                  <Input value={form.backgroundUrl ?? ''} onChange={set('backgroundUrl')} disabled={!templateQuery.data?.canCustomize} />
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    onClick={() => backgroundInput.current?.click()}
+                    disabled={!templateQuery.data?.canCustomize || uploading !== null}
+                  >
+                    {uploading === 'background' ? <Loader2 size={15} className="animate-spin" /> : <ImageIcon size={15} />}
+                  </Button>
+                </div>
+              </Field>
+            </div>
+
+            <input
+              ref={logoInput}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                if (file) void upload(file, 'logo')
+                event.target.value = ''
+              }}
+            />
+            <input
+              ref={backgroundInput}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                if (file) void upload(file, 'background')
+                event.target.value = ''
+              }}
+            />
+
+            {error ? (
+              <div className="mt-4">
+                <Alert tone="error">{error}</Alert>
+              </div>
+            ) : null}
+
+            <div className="mt-5 flex items-center gap-3">
+              <Button
+                onClick={() => save.mutate()}
+                disabled={save.isPending || !templateQuery.data?.canCustomize}
+              >
+                {save.isPending ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                {t('common.save')}
+              </Button>
+              {saved ? <span className="text-xs font-semibold text-emerald-600">{t('common.success')}</span> : null}
+            </div>
+          </div>
+        )
+      ) : rows.length === 0 ? (
         <EmptyState
           title="Belum ada sertifikat"
           description="Sertifikat otomatis terbit setelah peserta menyelesaikan ujian dan hasilnya dinilai."

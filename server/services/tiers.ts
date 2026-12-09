@@ -21,8 +21,8 @@ export const TIER_LIMITS: Record<Tier, { packages: number; promo: boolean; affil
 
 export const TIER_FEATURES: Record<Tier, string[]> = {
   free: ['1 paket', 'Ujian & sertifikat', '1 tenant'],
-  starter: ['5 paket', 'Kode promo', 'Panel website'],
-  pro: ['Paket tanpa batas', 'Afiliasi & referral', 'Semua metode pembayaran'],
+  starter: ['5 paket', 'Kode promo', 'Panel website', 'Template sertifikat'],
+  pro: ['Paket tanpa batas', 'Afiliasi & referral', 'Semua metode pembayaran', 'Template sertifikat'],
   business: ['Semua fitur Pro', 'Custom domain', 'Prioritas dukungan'],
 }
 

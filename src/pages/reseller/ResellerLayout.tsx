@@ -34,6 +34,7 @@ export function ResellerLayout({
   const base = `/${slug}/admin`
   const nav: NavItem[] = [
     { to: base, label: t('nav.overview'), icon: <LayoutDashboard size={17} />, end: true },
+    { to: `${base}/analitik`, label: 'Analitik', icon: <BarChart3 size={17} /> },
     { to: `${base}/ujian`, label: t('nav.exams'), icon: <BookOpenCheck size={17} /> },
     { to: `${base}/paket`, label: t('nav.packages'), icon: <Package size={17} /> },
     { to: `${base}/promo`, label: 'Kode promo', icon: <TicketPercent size={17} /> },
