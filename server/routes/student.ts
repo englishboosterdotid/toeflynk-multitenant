@@ -43,6 +43,7 @@ import { buildAttempt } from '../services/randomizer'
 import { formatScore, scoreAttempt, type ScoringBand } from '../services/scoring'
 import { levelFor } from '../services/conversion'
 import { notifyTenantStaff } from '../services/notifications'
+import { redeemVoucher } from '../services/vouchers'
 import { VIOLATION_LABEL, isMajorViolation } from '../../shared/types'
 
 export const studentRoutes = new Hono<AppEnv>()
@@ -62,8 +63,28 @@ studentRoutes.use('/attempts/:id/submit', rateLimit({ kind: 'STRICT', scope: 'st
 // Review is a read the student owns — the budget is there to bound load, not to
 // hide anything, so it gets the general allowance rather than the strict one.
 studentRoutes.use('/results/:id/review', rateLimit({ kind: 'DEFAULT', scope: 'student:review' }))
+studentRoutes.use('/vouchers/redeem', rateLimit({ kind: 'STRICT', scope: 'student:voucher' }))
 
 const GRACE_MS = 30_000
+
+/** Tukar kode voucher akses menjadi entitlement paket. */
+studentRoutes.post('/vouchers/redeem', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const body = z.object({ code: z.string().min(3).max(40) }).parse(await c.req.json())
+  const result = await redeemVoucher({ tenantId: tenant.id, userId: user.id, code: body.code })
+  if (!result.ok) return c.json({ error: result.error }, 400)
+  return c.json({
+    ok: true,
+    packageName: result.packageName,
+    entitlement: {
+      id: result.entitlement.id,
+      examId: result.entitlement.examId,
+      attemptsTotal: result.entitlement.attemptsTotal,
+      expiresAt: result.entitlement.expiresAt,
+    },
+  })
+})
 
 studentRoutes.get('/catalog', async (c) => {
   const tenant = c.get('tenant')!

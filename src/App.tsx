@@ -23,6 +23,7 @@ import ResellerAnalytics from './pages/reseller/Analytics'
 import ResellerExams from './pages/reseller/Exams'
 import ResellerPackages from './pages/reseller/Packages'
 import ResellerPromos from './pages/reseller/Promos'
+import ResellerVouchers from './pages/reseller/Vouchers'
 import ResellerAffiliates from './pages/reseller/Affiliates'
 import ResellerIntegrations from './pages/reseller/Integrations'
 import ResellerSupport from './pages/reseller/Support'
@@ -343,6 +344,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerPromos />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/voucher"
+          element={
+            <RequireStaff>
+              <ResellerVouchers />
             </RequireStaff>
           }
         />

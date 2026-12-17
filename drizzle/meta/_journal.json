@@ -71,6 +71,13 @@
       "when": 1796788821213,
       "tag": "0009_first_beyonder",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797499080311,
+      "tag": "0010_p1_manual_access_vouchers_reminders",
+      "breakpoints": true
     }
   ]
 }

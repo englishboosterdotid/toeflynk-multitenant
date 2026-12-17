@@ -522,6 +522,8 @@ export const orders = pgTable(
     instructions: jsonb('instructions').$type<Record<string, any>>(),
     paidAt: ts('paid_at'),
     expiresAt: ts('expires_at').notNull(),
+    /** Kapan email pengingat pembayaran terakhir dikirim (null = belum). */
+    reminderSentAt: ts('reminder_sent_at'),
     createdAt: created,
   },
   (t) => ({
@@ -574,6 +576,52 @@ export const promoRedemptions = pgTable(
   (t) => ({
     orderIdx: uniqueIndex('promo_redemptions_order_idx').on(t.orderId),
     promoIdx: index('promo_redemptions_promo_idx').on(t.promoId),
+  }),
+)
+
+/**
+ * Voucher akses milik tenant: kode yang ditukar siswa menjadi entitlement tanpa
+ * lewat payment gateway (pembelian offline/sekolah). `durationDays` dan
+ * `attemptLimit` boleh null — artinya ikut nilai paket.
+ */
+export const accessVouchers = pgTable(
+  'access_vouchers',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    packageId: text('package_id').notNull(),
+    code: text('code').notNull(),
+    batchId: text('batch_id'),
+    durationDays: integer('duration_days'),
+    attemptLimit: integer('attempt_limit'),
+    maxUses: integer('max_uses').notNull().default(1),
+    usedCount: integer('used_count').notNull().default(0),
+    expiresAt: ts('expires_at'),
+    status: text('status').$type<'active' | 'disabled'>().notNull().default('active'),
+    note: text('note'),
+    createdBy: text('created_by'),
+    createdAt: created,
+  },
+  (t) => ({
+    codeIdx: uniqueIndex('access_vouchers_code_idx').on(t.tenantId, t.code),
+    tenantIdx: index('access_vouchers_tenant_idx').on(t.tenantId, t.status),
+    batchIdx: index('access_vouchers_batch_idx').on(t.tenantId, t.batchId),
+  }),
+)
+
+export const voucherRedemptions = pgTable(
+  'voucher_redemptions',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    voucherId: text('voucher_id').notNull(),
+    userId: text('user_id').notNull(),
+    entitlementId: text('entitlement_id').notNull(),
+    createdAt: created,
+  },
+  (t) => ({
+    uniq: uniqueIndex('voucher_redemptions_uniq').on(t.voucherId, t.userId),
+    voucherIdx: index('voucher_redemptions_voucher_idx').on(t.voucherId),
   }),
 )
 

@@ -10,6 +10,7 @@ import {
   RefreshCw,
   ShieldCheck,
   ShoppingBag,
+  Ticket,
   XCircle,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -100,6 +101,8 @@ export default function StudentDashboard() {
   const [promoInput, setPromoInput] = useState('')
   const [promoMap, setPromoMap] = useState<Record<string, { code: string; discountIdr: number; totalIdr: number }>>({})
   const [promoError, setPromoError] = useState('')
+  const [voucherInput, setVoucherInput] = useState('')
+  const [voucherResult, setVoucherResult] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
   const embeddedToken = useRef<string | null>(null)
 
   const tenantInfo = useQuery({
@@ -159,6 +162,28 @@ export default function StudentDashboard() {
       setPromoMap({})
       setPromoError(err instanceof Error ? err.message : 'Kode promo tidak berlaku')
     },
+  })
+
+  const redeemVoucher = useMutation({
+    mutationFn: (code: string) =>
+      api.post<{ packageName: string; entitlement: { attemptsTotal: number } }>(
+        `/api/t/${slug}/student/vouchers/redeem`,
+        { code },
+      ),
+    onSuccess: (result) => {
+      setVoucherInput('')
+      setVoucherResult({
+        tone: 'success',
+        text: `Kode ditukai — ${result.packageName} aktif dengan ${result.entitlement.attemptsTotal} percobaan.`,
+      })
+      queryClient.invalidateQueries({ queryKey: ['catalog', slug] })
+      queryClient.invalidateQueries({ queryKey: ['student-attempts', slug] })
+    },
+    onError: (err) =>
+      setVoucherResult({
+        tone: 'error',
+        text: err instanceof ApiError ? err.message : 'Kode voucher gagal ditukai',
+      }),
   })
 
   const buy = useMutation({
@@ -426,6 +451,38 @@ export default function StudentDashboard() {
             })}
           </div>
         )}
+
+        <div className="mt-5 flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-ink-200 bg-white px-4 py-3">
+          <span className="flex items-center gap-2 text-xs font-semibold text-ink-600">
+            <Ticket size={15} className="text-brand-600" /> Punya kode voucher akses?
+          </span>
+          <div className="flex items-center gap-2">
+            <input
+              className="input w-40 py-1.5 text-xs uppercase"
+              value={voucherInput}
+              maxLength={40}
+              placeholder="AKSES-XXXXXX"
+              onChange={(event) => {
+                setVoucherInput(event.target.value.toUpperCase())
+                setVoucherResult(null)
+              }}
+            />
+            <Button
+              type="button"
+              variant="soft"
+              className="py-1.5 text-xs"
+              disabled={!voucherInput.trim() || redeemVoucher.isPending}
+              onClick={() => redeemVoucher.mutate(voucherInput)}
+            >
+              {redeemVoucher.isPending ? 'Menukai…' : 'Tukai'}
+            </Button>
+          </div>
+          {voucherResult ? (
+            <p className={`w-full text-[11px] ${voucherResult.tone === 'success' ? 'text-emerald-700' : 'text-rose-600'}`}>
+              {voucherResult.text}
+            </p>
+          ) : null}
+        </div>
       </section>
 
       <section id="paket" className="mt-10">

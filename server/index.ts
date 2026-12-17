@@ -5,6 +5,7 @@ import { sql } from './db/client'
 import { runMigrations } from './db/migrate'
 import { sweepExpiredOrders, sweepExpiredSubscriptions } from './services/maintenance'
 import { purgeSentMails, retryFailedMails } from './services/mail'
+import { sendPendingOrderReminders } from './services/order-reminders'
 import { expireSubscriptionOrders } from './services/subscriptions'
 import { deactivateExpiredSubscriptions, ensureTiers } from './services/tiers'
 import { retryFailedWebhooks } from './services/webhooks-out'
@@ -58,6 +59,19 @@ const webhookWorker = setInterval(() => {
 }, 60_000)
 webhookWorker.unref()
 
+/**
+ * Pengingat pesanan pending yang mendekati kedaluwarsa. Jalan tiap 5 menit
+ * supaya jendela 90 menit sebelum `expiresAt` tidak pernah terlewat.
+ */
+const reminderWorker = setInterval(() => {
+  sendPendingOrderReminders()
+    .then(({ sent }) => {
+      if (sent > 0) console.log(`✓ ${sent} pengingat pembayaran dikirim`)
+    })
+    .catch((error) => console.error('✗ worker pengingat gagal:', error))
+}, 5 * 60_000)
+reminderWorker.unref()
+
 // Tautan reset kata sandi ada di isi email — buang baris lama yang sudah terkirim.
 void purgeSentMails().catch((error) => console.error('✗ purge email gagal:', error))
 
@@ -65,6 +79,7 @@ const shutdown = async () => {
   clearInterval(sweep)
   clearInterval(mailWorker)
   clearInterval(webhookWorker)
+  clearInterval(reminderWorker)
   server.close()
   await sql.end({ timeout: 5 })
   process.exit(0)

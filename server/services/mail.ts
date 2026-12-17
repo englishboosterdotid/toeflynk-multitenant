@@ -457,6 +457,78 @@ export function orderReceiptMail(params: {
   }
 }
 
+/**
+ * Pengingat pesanan pending yang mendekati kedaluwarsa. Tautan mengarah ke
+ * halaman status publik (invoice + email) yang menampilkan instruksi bayar.
+ */
+export function orderReminderMail(params: {
+  to: string
+  name: string
+  brand: string
+  brandColor?: string
+  invoiceNo: string
+  packageName: string
+  amountLabel: string
+  expiresAt: string
+  url: string
+}) {
+  const rows = [
+    infoRow('Nomor invoice', params.invoiceNo),
+    infoRow('Paket', params.packageName),
+    infoRow('Total', params.amountLabel),
+    infoRow('Batas pembayaran', params.expiresAt),
+  ].join('')
+
+  return {
+    to: params.to,
+    subject: `Pesanan ${params.packageName} menunggu pembayaran — ${params.brand}`,
+    html: layout({
+      brand: params.brand,
+      brandColor: params.brandColor,
+      heading: 'Pesanan Anda belum dibayar',
+      intro: `Halo ${params.name}, pesanan ${params.packageName} di ${params.brand} masih menunggu pembayaran. Selesaikan sebelum ${params.expiresAt} agar tidak perlu membuat pesanan baru.`,
+      bodyHtml: `<table style="width:100%;border-collapse:collapse;margin-top:8px">${rows}</table>`,
+      ctaLabel: 'Lanjutkan pembayaran',
+      ctaHref: params.url,
+      footnote: 'Jika Anda sudah membayar, abaikan email ini — status pesanan akan diperbarui otomatis.',
+    }),
+    text: `Halo ${params.name},\n\nPesanan ${params.packageName} (${params.invoiceNo}) belum dibayar.\nTotal: ${params.amountLabel}\nBatas pembayaran: ${params.expiresAt}\n\nLanjutkan pembayaran: ${params.url}`,
+  }
+}
+
+/** Dikirim saat staf mengaktifkan paket secara manual (transfer/tunai). */
+export function accessGrantedMail(params: {
+  to: string
+  name: string
+  brand: string
+  brandColor?: string
+  packageName: string
+  attempts: number
+  expiresAt: string
+  url: string
+}) {
+  const rows = [
+    infoRow('Paket', params.packageName),
+    infoRow('Jumlah percobaan', String(params.attempts)),
+    infoRow('Berlaku sampai', params.expiresAt),
+  ].join('')
+
+  return {
+    to: params.to,
+    subject: `Akses ${params.packageName} sudah aktif — ${params.brand}`,
+    html: layout({
+      brand: params.brand,
+      brandColor: params.brandColor,
+      heading: 'Akses paket sudah aktif',
+      intro: `Halo ${params.name}, tim ${params.brand} sudah mengaktifkan paket ${params.packageName} untuk akun Anda.`,
+      bodyHtml: `<table style="width:100%;border-collapse:collapse;margin-top:8px">${rows}</table>`,
+      ctaLabel: 'Buka dasbor',
+      ctaHref: params.url,
+    }),
+    text: `Halo ${params.name},\n\nPaket ${params.packageName} sudah aktif di ${params.brand}.\nJumlah percobaan: ${params.attempts}\nBerlaku sampai: ${params.expiresAt}\n\n${params.url}`,
+  }
+}
+
 export function certificateMail(params: {
   to: string
   name: string

@@ -1,10 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Download, Loader2, Pencil, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import {
+  Check,
+  CheckCircle2,
+  Download,
+  FileDown,
+  KeyRound,
+  Loader2,
+  Pencil,
+  Search,
+  Upload,
+  UserPlus,
+} from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Spinner, StatusBadge, Textarea } from '../../components/ui'
+import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
 import { api } from '../../lib/api'
-import { dateTime, idr, initials } from '../../lib/format'
+import { dateOnly, dateTime, idr, initials } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
 import { ResellerLayout } from './ResellerLayout'
 
@@ -25,11 +36,73 @@ interface Student {
   lastContactedAt: string | null
 }
 
+interface PackageOption {
+  id: string
+  name: string
+  examTitle: string
+  durationDays: number
+  attemptLimit: number
+}
+
+interface EntitlementRow {
+  id: string
+  packageName: string
+  examType: string
+  attemptsTotal: number
+  attemptsUsed: number
+  expiresAt: string
+  status: string
+}
+
+interface ImportIssue {
+  line: number
+  message: string
+}
+
+interface ImportResult {
+  ok: boolean
+  dryRun: boolean
+  total: number
+  valid: number
+  created: number
+  existing: number
+  grants: number
+  errors: ImportIssue[]
+  preview: {
+    line: number
+    name: string
+    email: string
+    packageName: string | null
+    durationDays: number | null
+    attemptLimit: number | null
+    existing: boolean
+  }[]
+}
+
 interface CrmForm {
   tags: string
   note: string
   source: string
 }
+
+const emptyAddForm = {
+  name: '',
+  email: '',
+  phone: '',
+  packageId: '',
+  durationDays: '',
+  attemptLimit: '',
+  note: '',
+}
+
+const emptyAccessForm = {
+  packageId: '',
+  durationDays: '',
+  attemptLimit: '',
+  note: '',
+}
+
+const optionalNumber = (value: string) => (value.trim() ? Number(value) : null)
 
 export default function ResellerStudents() {
   const { slug = '' } = useParams()
@@ -40,11 +113,45 @@ export default function ResellerStudents() {
   const [form, setForm] = useState<CrmForm>({ tags: '', note: '', source: '' })
   const [markContacted, setMarkContacted] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  // Tambah peserta manual
+  const [addOpen, setAddOpen] = useState(false)
+  const [addForm, setAddForm] = useState(emptyAddForm)
+  const [addError, setAddError] = useState('')
+
+  // Beri akses manual
+  const [accessStudent, setAccessStudent] = useState<Student | null>(null)
+  const [accessForm, setAccessForm] = useState(emptyAccessForm)
+  const [accessError, setAccessError] = useState('')
+
+  // Impor CSV
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importCsv, setImportCsv] = useState('')
+  const [importFileName, setImportFileName] = useState('')
+  const [importResult, setImportResult] = useState<ImportResult | null>(null)
+  const [importError, setImportError] = useState('')
 
   const { data, isLoading } = useQuery({
     queryKey: ['reseller-students', slug],
     queryFn: () => api.get<{ students: Student[] }>(`/api/t/${slug}/admin/students`),
   })
+
+  const packages = useQuery({
+    queryKey: ['reseller-packages', slug],
+    queryFn: () => api.get<{ packages: PackageOption[] }>(`/api/t/${slug}/admin/packages`),
+  })
+  const packageList = packages.data?.packages ?? []
+
+  const entitlements = useQuery({
+    queryKey: ['student-entitlements', slug, accessStudent?.id],
+    queryFn: () =>
+      api.get<{ entitlements: EntitlementRow[] }>(`/api/t/${slug}/admin/students/${accessStudent?.id}/entitlements`),
+    enabled: Boolean(accessStudent),
+  })
+
+  const invalidateStudents = () => queryClient.invalidateQueries({ queryKey: ['reseller-students', slug] })
 
   const save = useMutation({
     mutationFn: () =>
@@ -59,11 +166,75 @@ export default function ResellerStudents() {
         ...(markContacted ? { lastContactedAt: new Date().toISOString() } : {}),
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['reseller-students', slug] })
+      void invalidateStudents()
       setEditing(null)
       setError('')
     },
     onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menyimpan data peserta'),
+  })
+
+  const addStudent = useMutation({
+    mutationFn: () =>
+      api.post<{ created: boolean; student: { name: string } }>(`/api/t/${slug}/admin/students`, {
+        name: addForm.name,
+        email: addForm.email,
+        phone: addForm.phone || undefined,
+        packageId: addForm.packageId || undefined,
+        durationDays: optionalNumber(addForm.durationDays),
+        attemptLimit: optionalNumber(addForm.attemptLimit),
+        note: addForm.note || undefined,
+      }),
+    onSuccess: (result) => {
+      void invalidateStudents()
+      setAddOpen(false)
+      setAddForm(emptyAddForm)
+      setAddError('')
+      setNotice(
+        result.created
+          ? `Peserta ${result.student.name} ditambahkan. Tautan pembuatan kata sandi dikirim ke emailnya.`
+          : `Email sudah terdaftar — peserta ${result.student.name} langsung ditambahkan ke tenant ini.`,
+      )
+    },
+    onError: (err) => setAddError(err instanceof Error ? err.message : 'Gagal menambahkan peserta'),
+  })
+
+  const grantAccess = useMutation({
+    mutationFn: () =>
+      api.post(`/api/t/${slug}/admin/students/${accessStudent?.id}/entitlements`, {
+        packageId: accessForm.packageId,
+        durationDays: optionalNumber(accessForm.durationDays),
+        attemptLimit: optionalNumber(accessForm.attemptLimit),
+        note: accessForm.note || undefined,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['student-entitlements', slug, accessStudent?.id] })
+      void invalidateStudents()
+      setAccessForm(emptyAccessForm)
+      setAccessError('')
+      setNotice(`Akses paket diberikan ke ${accessStudent?.name ?? 'peserta'}.`)
+    },
+    onError: (err) => setAccessError(err instanceof Error ? err.message : 'Gagal memberi akses'),
+  })
+
+  const previewImport = useMutation({
+    mutationFn: () =>
+      api.post<ImportResult>(`/api/t/${slug}/admin/students/import`, { csv: importCsv, dryRun: true }),
+    onSuccess: (result) => {
+      setImportResult(result)
+      setImportError('')
+    },
+    onError: (err) => setImportError(err instanceof Error ? err.message : 'Gagal memvalidasi file'),
+  })
+
+  const applyImport = useMutation({
+    mutationFn: () =>
+      api.post<ImportResult>(`/api/t/${slug}/admin/students/import`, { csv: importCsv, dryRun: false }),
+    onSuccess: (result) => {
+      setImportResult(result)
+      setImportError('')
+      void invalidateStudents()
+    },
+    onError: (err) => setImportError(err instanceof Error ? err.message : 'Gagal mengimpor peserta'),
   })
 
   const students = useMemo(() => {
@@ -87,6 +258,37 @@ export default function ResellerStudents() {
     setError('')
   }
 
+  const openAccess = (student: Student) => {
+    setAccessStudent(student)
+    setAccessForm(emptyAccessForm)
+    setAccessError('')
+  }
+
+  const openAdd = () => {
+    setAddForm(emptyAddForm)
+    setAddError('')
+    setAddOpen(true)
+  }
+
+  const openImport = () => {
+    setImportCsv('')
+    setImportFileName('')
+    setImportResult(null)
+    setImportError('')
+    setImportOpen(true)
+  }
+
+  const pickFile = async (file: File | undefined) => {
+    if (!file) return
+    const text = await file.text()
+    setImportCsv(text)
+    setImportFileName(file.name)
+    setImportResult(null)
+    setImportError('')
+  }
+
+  const selectedPackage = packageList.find((pkg) => pkg.id === addForm.packageId)
+
   return (
     <ResellerLayout slug={slug} title={`${t('nav.students')} · ${slug}`} subtitle={`${students.length} peserta · CRM & riwayat belanja`}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -94,13 +296,35 @@ export default function ResellerStudents() {
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama, email, atau tag…" className="pl-9" />
         </div>
-        <a href={`/api/t/${slug}/admin/students/export`} className="btn-ghost" download>
-          <Download size={15} /> Ekspor CSV
-        </a>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button onClick={openAdd}>
+            <UserPlus size={15} /> Tambah peserta
+          </Button>
+          <Button variant="soft" onClick={openImport}>
+            <Upload size={15} /> Impor CSV
+          </Button>
+          <a href={`/api/t/${slug}/admin/students/export`} className="btn-ghost" download>
+            <Download size={15} /> Ekspor CSV
+          </a>
+        </div>
       </div>
 
+      {notice ? (
+        <div className="mb-4">
+          <Alert tone="success">{notice}</Alert>
+        </div>
+      ) : null}
+
       {students.length === 0 ? (
-        <EmptyState title={t('reseller.noStudents')} description="Peserta akan muncul setelah mendaftar melalui halaman publik Anda." />
+        <EmptyState
+          title={t('reseller.noStudents')}
+          description="Peserta akan muncul setelah mendaftar, ditambahkan manual, atau diimpor dari CSV."
+          action={
+            <Button onClick={openAdd}>
+              <UserPlus size={15} /> Tambah peserta
+            </Button>
+          }
+        />
       ) : (
         <div className="table-wrap">
           <table className="table">
@@ -150,12 +374,20 @@ export default function ResellerStudents() {
                     {student.lastAttemptAt ? dateTime(student.lastAttemptAt) : '—'}
                   </td>
                   <td className="text-right">
-                    <button
-                      onClick={() => openEditor(student)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline"
-                    >
-                      <Pencil size={13} /> Catatan
-                    </button>
+                    <div className="flex items-center justify-end gap-3">
+                      <button
+                        onClick={() => openAccess(student)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline"
+                      >
+                        <KeyRound size={13} /> Akses
+                      </button>
+                      <button
+                        onClick={() => openEditor(student)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-ink-500 hover:underline"
+                      >
+                        <Pencil size={13} /> Catatan
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -164,6 +396,304 @@ export default function ResellerStudents() {
         </div>
       )}
 
+      {/* Tambah peserta */}
+      <Modal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title="Tambah peserta"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setAddOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              onClick={() => addStudent.mutate()}
+              disabled={addStudent.isPending || addForm.name.trim().length < 2 || !addForm.email.trim()}
+            >
+              {addStudent.isPending ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+              Simpan
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {addError ? <Alert tone="error">{addError}</Alert> : null}
+          <p className="text-xs text-ink-500">
+            Akun baru akan menerima email untuk membuat kata sandi. Jika email sudah terdaftar, peserta langsung ditambahkan ke tenant ini.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Nama lengkap">
+              <Input value={addForm.name} onChange={(e) => setAddForm((prev) => ({ ...prev, name: e.target.value }))} placeholder="Budi Santoso" />
+            </Field>
+            <Field label="Email">
+              <Input type="email" value={addForm.email} onChange={(e) => setAddForm((prev) => ({ ...prev, email: e.target.value }))} placeholder="budi@email.com" />
+            </Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Telepon / WhatsApp">
+              <Input value={addForm.phone} onChange={(e) => setAddForm((prev) => ({ ...prev, phone: e.target.value }))} placeholder="0812…" />
+            </Field>
+            <Field label="Beri akses paket" hint="Opsional — bisa diberikan nanti.">
+              <Select value={addForm.packageId} onChange={(e) => setAddForm((prev) => ({ ...prev, packageId: e.target.value }))}>
+                <option value="">— Tanpa paket —</option>
+                {packageList.map((pkg) => (
+                  <option key={pkg.id} value={pkg.id}>
+                    {pkg.name} · {pkg.examTitle}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          {addForm.packageId ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field
+                label="Masa berlaku (hari)"
+                hint={selectedPackage ? `Kosongkan = ikut paket (${selectedPackage.durationDays} hari)` : undefined}
+              >
+                <Input type="number" min={1} value={addForm.durationDays} onChange={(e) => setAddForm((prev) => ({ ...prev, durationDays: e.target.value }))} placeholder={selectedPackage ? String(selectedPackage.durationDays) : ''} />
+              </Field>
+              <Field
+                label="Kuota percobaan"
+                hint={selectedPackage ? `Kosongkan = ikut paket (${selectedPackage.attemptLimit}×)` : undefined}
+              >
+                <Input type="number" min={1} value={addForm.attemptLimit} onChange={(e) => setAddForm((prev) => ({ ...prev, attemptLimit: e.target.value }))} placeholder={selectedPackage ? String(selectedPackage.attemptLimit) : ''} />
+              </Field>
+            </div>
+          ) : null}
+          <Field label="Catatan internal" hint="Opsional, hanya terlihat staf.">
+            <Input value={addForm.note} onChange={(e) => setAddForm((prev) => ({ ...prev, note: e.target.value }))} placeholder="Bayar transfer BCA, daftar lewat WA…" maxLength={500} />
+          </Field>
+        </div>
+      </Modal>
+
+      {/* Beri akses manual */}
+      <Modal
+        open={Boolean(accessStudent)}
+        onClose={() => setAccessStudent(null)}
+        title={`Akses paket · ${accessStudent?.name ?? ''}`}
+        wide
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setAccessStudent(null)}>
+              {t('common.close')}
+            </Button>
+            <Button
+              onClick={() => grantAccess.mutate()}
+              disabled={grantAccess.isPending || !accessForm.packageId}
+            >
+              {grantAccess.isPending ? <Loader2 size={15} className="animate-spin" /> : <KeyRound size={15} />}
+              Beri akses
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl bg-ink-50 px-4 py-3 text-xs text-ink-600">
+            <p><b>{accessStudent?.email}</b></p>
+            <p className="mt-1">Akses manual tidak membuat tagihan atau komisi — cocok untuk pembayaran transfer/tunai.</p>
+          </div>
+
+          <div>
+            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-500">Paket aktif saat ini</p>
+            {entitlements.isLoading ? (
+              <Spinner />
+            ) : entitlements.data?.entitlements.length ? (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Paket</th>
+                      <th>Percobaan</th>
+                      <th>Berlaku sampai</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {entitlements.data.entitlements.map((ent) => (
+                      <tr key={ent.id}>
+                        <td className="text-xs font-semibold">{ent.packageName}</td>
+                        <td className="text-xs">
+                          {ent.attemptsUsed}/{ent.attemptsTotal}
+                        </td>
+                        <td className="text-xs text-ink-500">{dateOnly(ent.expiresAt)}</td>
+                        <td>
+                          <Badge tone={ent.status === 'active' && new Date(ent.expiresAt) > new Date() ? 'green' : 'slate'}>
+                            {ent.status === 'active' && new Date(ent.expiresAt) > new Date() ? 'Aktif' : 'Kedaluwarsa'}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="text-xs text-ink-400">Belum ada paket aktif.</p>
+            )}
+          </div>
+
+          <div className="border-t border-ink-100 pt-4">
+            {accessError ? <Alert tone="error">{accessError}</Alert> : null}
+            <div className="mt-2 space-y-3">
+              <Field label="Paket yang diberikan">
+                <Select value={accessForm.packageId} onChange={(e) => setAccessForm((prev) => ({ ...prev, packageId: e.target.value }))}>
+                  <option value="">— Pilih paket —</option>
+                  {packageList.map((pkg) => (
+                    <option key={pkg.id} value={pkg.id}>
+                      {pkg.name} · {pkg.examTitle} ({pkg.durationDays} hari, {pkg.attemptLimit}×)
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Masa berlaku (hari)" hint="Kosongkan = ikut paket.">
+                  <Input type="number" min={1} value={accessForm.durationDays} onChange={(e) => setAccessForm((prev) => ({ ...prev, durationDays: e.target.value }))} placeholder="Ikut paket" />
+                </Field>
+                <Field label="Kuota percobaan" hint="Kosongkan = ikut paket.">
+                  <Input type="number" min={1} value={accessForm.attemptLimit} onChange={(e) => setAccessForm((prev) => ({ ...prev, attemptLimit: e.target.value }))} placeholder="Ikut paket" />
+                </Field>
+              </div>
+              <Field label="Catatan internal" hint="Opsional — misal nomor referensi transfer.">
+                <Input value={accessForm.note} onChange={(e) => setAccessForm((prev) => ({ ...prev, note: e.target.value }))} maxLength={500} />
+              </Field>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Impor CSV */}
+      <Modal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Impor peserta dari CSV"
+        wide
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setImportOpen(false)}>
+              {t('common.close')}
+            </Button>
+            <Button
+              variant="soft"
+              disabled={!importCsv.trim() || previewImport.isPending}
+              onClick={() => previewImport.mutate()}
+            >
+              {previewImport.isPending ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+              Validasi
+            </Button>
+            <Button
+              disabled={!importResult?.ok || !importResult.dryRun || applyImport.isPending}
+              onClick={() => applyImport.mutate()}
+            >
+              {applyImport.isPending ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
+              Impor {importResult?.valid ? `${importResult.valid} peserta` : ''}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {importError ? <Alert tone="error">{importError}</Alert> : null}
+          <p className="text-xs text-ink-500">
+            Kolom: <code className="rounded bg-ink-100 px-1">nama</code>, <code className="rounded bg-ink-100 px-1">email</code>,{' '}
+            <code className="rounded bg-ink-100 px-1">telepon</code>, <code className="rounded bg-ink-100 px-1">paket</code> (nama atau id, opsional),{' '}
+            <code className="rounded bg-ink-100 px-1">durasi_hari</code>, <code className="rounded bg-ink-100 px-1">kuota_percobaan</code>,{' '}
+            <code className="rounded bg-ink-100 px-1">tag</code>, <code className="rounded bg-ink-100 px-1">sumber</code>,{' '}
+            <code className="rounded bg-ink-100 px-1">catatan</code>. Semua baris harus valid — kalau ada satu yang salah, tidak ada yang diimpor.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => void pickFile(e.target.files?.[0])}
+            />
+            <Button variant="ghost" onClick={() => fileInputRef.current?.click()}>
+              <Upload size={15} /> Pilih file CSV
+            </Button>
+            {importFileName ? <span className="text-xs text-ink-500">{importFileName}</span> : null}
+            <a href={`/api/t/${slug}/admin/students/import/template`} className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline" download>
+              <FileDown size={14} /> Unduh template
+            </a>
+          </div>
+          <Field label="Atau tempel isi CSV di sini">
+            <Textarea
+              value={importCsv}
+              onChange={(e) => {
+                setImportCsv(e.target.value)
+                setImportResult(null)
+              }}
+              className="min-h-28 font-mono text-[11px]"
+              placeholder="nama,email,telepon,paket,durasi_hari,kuota_percobaan,tag,sumber,catatan"
+            />
+          </Field>
+
+          {importResult ? (
+            importResult.ok ? (
+              <div className="space-y-3">
+                {importResult.dryRun ? (
+                  <Alert tone="success">
+                    Validasi lolos: {importResult.valid} peserta siap diimpor ({importResult.existing} sudah punya akun,{' '}
+                    {importResult.grants} akan diberi paket).
+                  </Alert>
+                ) : (
+                  <Alert tone="success">
+                    <span className="flex items-center gap-1.5 font-semibold">
+                      <CheckCircle2 size={15} /> Impor selesai
+                    </span>
+                    {importResult.created} akun baru dibuat (email undangan dikirim), {importResult.existing} akun sudah ada,{' '}
+                    {importResult.grants} akses paket diberikan.
+                  </Alert>
+                )}
+                {importResult.preview.length ? (
+                  <div className="table-wrap max-h-64 overflow-y-auto">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Baris</th>
+                          <th>Nama</th>
+                          <th>Email</th>
+                          <th>Paket</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {importResult.preview.slice(0, 50).map((row) => (
+                          <tr key={row.line}>
+                            <td className="text-xs text-ink-400">{row.line}</td>
+                            <td className="text-xs font-semibold">{row.name}</td>
+                            <td className="text-xs text-ink-500">{row.email}</td>
+                            <td className="text-xs">
+                              {row.packageName ?? '—'}
+                              {row.durationDays ? <span className="block text-[10px] text-ink-400">{row.durationDays} hari</span> : null}
+                            </td>
+                            <td>
+                              <Badge tone={row.existing ? 'slate' : 'green'}>{row.existing ? 'Akun sudah ada' : 'Akun baru'}</Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <Alert tone="error">Ditemukan {importResult.errors.length} masalah — tidak ada data yang diimpor.</Alert>
+                <div className="max-h-48 overflow-y-auto rounded-xl border border-rose-100 bg-rose-50/50 p-3 text-xs text-rose-700">
+                  <ul className="space-y-1">
+                    {importResult.errors.slice(0, 60).map((issue, index) => (
+                      <li key={index}>
+                        Baris {issue.line}: {issue.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )
+          ) : null}
+        </div>
+      </Modal>
+
+      {/* CRM */}
       <Modal
         open={Boolean(editing)}
         onClose={() => setEditing(null)}

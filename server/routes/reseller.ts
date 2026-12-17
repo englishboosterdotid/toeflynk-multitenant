@@ -6,6 +6,7 @@ import { VIOLATION_LABEL } from '../../shared/types'
 import { config } from '../config'
 import { db } from '../db/client'
 import {
+  accessVouchers,
   affiliateClicks,
   affiliateConversions,
   affiliates,
@@ -15,6 +16,7 @@ import {
   attemptItems,
   attempts,
   attemptViolations,
+  auditLog,
   certificates,
   entitlements,
   examTemplates,
@@ -62,8 +64,11 @@ import { putObject, buildKey, validateUpload } from '../lib/storage'
 import { requireTenantAdmin } from '../middleware/auth'
 import type { AppEnv } from '../middleware/auth'
 import { recordPayout } from '../services/ledger'
-import { queueMail, resetPasswordMail, supportReplyMail } from '../services/mail'
+import { accessGrantedMail, queueMail, resetPasswordMail, setPasswordMail, supportReplyMail } from '../services/mail'
 import { createCharge, getProvider, isCoreMethod } from '../services/payment'
+import { findOrCreateStudent, grantEntitlement, normalizeStudentEmail } from '../services/student-access'
+import { importStudentsCsv, studentImportTemplateCsv } from '../services/student-import'
+import { createVoucherBatch, listVouchers } from '../services/vouchers'
 import { expireSubscriptionOrders, reconcileSubscriptionOrder } from '../services/subscriptions'
 import { setTenantTier } from '../services/tiers'
 import { rateLimit } from '../middleware/rate-limit'
@@ -239,6 +244,353 @@ async function loadTenantStudents(tenantId: string) {
 resellerRoutes.get('/students', async (c) => {
   const tenant = tenantOf(c)
   return c.json({ students: await loadTenantStudents(tenant.id) })
+})
+
+const manualAccessSchema = z.object({
+  packageId: z.string().min(3).optional().or(z.literal('')),
+  durationDays: z.number().int().min(1).max(3650).optional().nullable(),
+  attemptLimit: z.number().int().min(1).max(100).optional().nullable(),
+  note: z.string().max(500).optional(),
+})
+
+/** Tambah peserta manual oleh staf (pembelian offline, transfer, dsb). */
+resellerRoutes.post('/students', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  const body = z
+    .object({
+      name: z.string().min(2).max(80),
+      email: z.string().email().max(160),
+      phone: z.string().max(30).optional().or(z.literal('')),
+      packageId: z.string().min(3).optional().or(z.literal('')),
+      durationDays: z.number().int().min(1).max(3650).optional().nullable(),
+      attemptLimit: z.number().int().min(1).max(100).optional().nullable(),
+      note: z.string().max(500).optional(),
+    })
+    .parse(await c.req.json())
+
+  const email = normalizeStudentEmail(body.email)
+  const [existingUser] = await db.select().from(users).where(eq(users.email, email)).limit(1)
+  if (existingUser && existingUser.status !== 'active') {
+    return c.json({ error: 'Email ini terdaftar pada akun yang tidak aktif.' }, 409)
+  }
+
+  let pkg: typeof packages.$inferSelect | undefined
+  if (body.packageId) {
+    ;[pkg] = await db
+      .select()
+      .from(packages)
+      .where(and(eq(packages.id, body.packageId), eq(packages.tenantId, tenant.id)))
+      .limit(1)
+    if (!pkg) return c.json({ error: 'Paket tidak ditemukan' }, 404)
+  }
+
+  const result = await db.transaction(async (tx) => {
+    const student = await findOrCreateStudent(
+      {
+        tenantId: tenant.id,
+        name: body.name,
+        email,
+        phone: body.phone || null,
+        locale: tenant.defaultLocale,
+      },
+      tx,
+    )
+    const entitlement = pkg
+      ? await grantEntitlement(
+          {
+            tenantId: tenant.id,
+            userId: student.userId,
+            pkg,
+            durationDays: body.durationDays,
+            attemptLimit: body.attemptLimit,
+            source: 'manual',
+            actorId: actor.id,
+            note: body.note?.trim() || 'ditambahkan staf',
+          },
+          tx,
+        )
+      : null
+    return { ...student, entitlement }
+  })
+
+  if (result.created) {
+    const token = newToken()
+    await db.insert(passwordResets).values({
+      id: newId('rst'),
+      userId: result.userId,
+      tokenHash: sha256(token),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    })
+    queueMail(
+      setPasswordMail({
+        to: email,
+        name: body.name.trim(),
+        url: `${config.publicBaseUrl}/reset?token=${encodeURIComponent(token)}`,
+        brand: tenant.name,
+        brandColor: (tenant.brandJson as any)?.primary,
+        packageName: pkg?.name,
+      }),
+      { tenantId: tenant.id },
+    )
+  } else if (result.entitlement && pkg) {
+    queueMail(
+      accessGrantedMail({
+        to: email,
+        name: existingUser?.name ?? body.name.trim(),
+        brand: tenant.name,
+        brandColor: (tenant.brandJson as any)?.primary,
+        packageName: pkg.name,
+        attempts: result.entitlement.attemptsTotal,
+        expiresAt: result.entitlement.expiresAt.toLocaleDateString('id-ID'),
+        url: `${config.publicBaseUrl}/${tenant.slug}/app`,
+      }),
+      { tenantId: tenant.id },
+    )
+  }
+
+  return c.json(
+    {
+      student: {
+        id: result.userId,
+        name: existingUser?.name ?? body.name.trim(),
+        email,
+        phone: body.phone || null,
+      },
+      created: result.created,
+      entitlement: result.entitlement,
+      invited: result.created,
+    },
+    201,
+  )
+})
+
+resellerRoutes.get('/students/:id/entitlements', async (c) => {
+  const tenant = tenantOf(c)
+  const [member] = await db
+    .select({ id: tenantMembers.id })
+    .from(tenantMembers)
+    .where(
+      and(
+        eq(tenantMembers.tenantId, tenant.id),
+        eq(tenantMembers.userId, c.req.param('id')),
+        eq(tenantMembers.role, 'student'),
+      ),
+    )
+    .limit(1)
+  if (!member) return c.json({ error: 'Peserta tidak ditemukan' }, 404)
+
+  const rows = await db
+    .select({ entitlement: entitlements, packageName: packages.name })
+    .from(entitlements)
+    .innerJoin(packages, eq(packages.id, entitlements.packageId))
+    .where(and(eq(entitlements.tenantId, tenant.id), eq(entitlements.userId, c.req.param('id'))))
+    .orderBy(desc(entitlements.createdAt))
+
+  return c.json({
+    entitlements: rows.map(({ entitlement, packageName }) => ({ ...entitlement, packageName })),
+  })
+})
+
+/** Beri akses paket manual ke peserta yang sudah ada. */
+resellerRoutes.post('/students/:id/entitlements', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  const body = manualAccessSchema
+    .extend({ packageId: z.string().min(3) })
+    .parse(await c.req.json())
+
+  const [row] = await db
+    .select({ id: tenantMembers.id, user: users })
+    .from(tenantMembers)
+    .innerJoin(users, eq(users.id, tenantMembers.userId))
+    .where(
+      and(
+        eq(tenantMembers.tenantId, tenant.id),
+        eq(tenantMembers.userId, c.req.param('id')),
+        eq(tenantMembers.role, 'student'),
+      ),
+    )
+    .limit(1)
+  if (!row) return c.json({ error: 'Peserta tidak ditemukan' }, 404)
+
+  const [pkg] = await db
+    .select()
+    .from(packages)
+    .where(and(eq(packages.id, body.packageId), eq(packages.tenantId, tenant.id)))
+    .limit(1)
+  if (!pkg) return c.json({ error: 'Paket tidak ditemukan' }, 404)
+
+  const entitlement = await grantEntitlement({
+    tenantId: tenant.id,
+    userId: row.user.id,
+    pkg,
+    durationDays: body.durationDays,
+    attemptLimit: body.attemptLimit,
+    source: 'manual',
+    actorId: actor.id,
+    note: body.note?.trim() || 'akses manual staf',
+  })
+
+  if (row.user.status === 'active') {
+    queueMail(
+      accessGrantedMail({
+        to: row.user.email,
+        name: row.user.name,
+        brand: tenant.name,
+        brandColor: (tenant.brandJson as any)?.primary,
+        packageName: pkg.name,
+        attempts: entitlement.attemptsTotal,
+        expiresAt: entitlement.expiresAt.toLocaleDateString('id-ID'),
+        url: `${config.publicBaseUrl}/${tenant.slug}/app`,
+      }),
+      { tenantId: tenant.id },
+    )
+  }
+
+  return c.json({ entitlement }, 201)
+})
+
+/* --------------------------- impor peserta -------------------------- */
+
+resellerRoutes.use(
+  '/students/import',
+  rateLimit({ kind: 'STRICT', scope: 'tenant:student-import', methods: ['POST'] }),
+)
+
+resellerRoutes.get('/students/import/template', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select({ name: packages.name })
+    .from(packages)
+    .where(eq(packages.tenantId, tenant.id))
+    .orderBy(asc(packages.sort))
+    .limit(3)
+  const csv = studentImportTemplateCsv(rows.map((row) => row.name))
+  return c.body(csv, 200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="template-peserta-${tenant.slug}.csv"`,
+  })
+})
+
+resellerRoutes.post('/students/import', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  const body = z
+    .object({
+      csv: z.string().min(1).max(2_000_000),
+      dryRun: z.boolean().optional(),
+    })
+    .parse(await c.req.json())
+
+  const result = await importStudentsCsv({
+    tenantId: tenant.id,
+    csv: body.csv,
+    dryRun: body.dryRun,
+    actorId: actor.id,
+  })
+  // Laporan validasi selalu 200 — bukan error transport.
+  return c.json(result)
+})
+
+/* ------------------------------ voucher ----------------------------- */
+
+resellerRoutes.get('/vouchers', async (c) => {
+  const tenant = tenantOf(c)
+  return c.json({ vouchers: await listVouchers(tenant.id) })
+})
+
+resellerRoutes.post('/vouchers', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  const body = z
+    .object({
+      packageId: z.string().min(3),
+      count: z.number().int().min(1).max(100).default(1),
+      prefix: z.string().max(20).optional(),
+      maxUses: z.number().int().min(1).max(1000).optional(),
+      durationDays: z.number().int().min(1).max(3650).optional().nullable(),
+      attemptLimit: z.number().int().min(1).max(100).optional().nullable(),
+      expiresAt: z.string().datetime().optional().nullable(),
+      note: z.string().max(160).optional(),
+    })
+    .parse(await c.req.json())
+
+  const [pkg] = await db
+    .select()
+    .from(packages)
+    .where(and(eq(packages.id, body.packageId), eq(packages.tenantId, tenant.id)))
+    .limit(1)
+  if (!pkg) return c.json({ error: 'Paket tidak ditemukan' }, 404)
+
+  let expiresAt: Date | null = null
+  if (body.expiresAt) {
+    expiresAt = new Date(body.expiresAt)
+    if (Number.isNaN(expiresAt.getTime())) return c.json({ error: 'Tanggal kedaluwarsa tidak valid' }, 400)
+    if (expiresAt <= new Date()) return c.json({ error: 'Tanggal kedaluwarsa harus di masa depan' }, 400)
+  }
+
+  const result = await createVoucherBatch({
+    tenantId: tenant.id,
+    pkg,
+    count: body.count,
+    prefix: body.prefix,
+    maxUses: body.maxUses,
+    durationDays: body.durationDays,
+    attemptLimit: body.attemptLimit,
+    expiresAt,
+    note: body.note,
+    actorId: actor.id,
+  })
+
+  await db.insert(auditLog).values({
+    id: newId('aud'),
+    tenantId: tenant.id,
+    actorId: actor.id,
+    action: 'voucher.create',
+    entity: 'access_voucher',
+    entityId: result.batchId,
+    afterJson: {
+      packageId: pkg.id,
+      count: result.vouchers.length,
+      maxUses: body.maxUses ?? 1,
+      expiresAt: expiresAt?.toISOString() ?? null,
+    },
+  })
+
+  return c.json({ batchId: result.batchId, vouchers: result.vouchers }, 201)
+})
+
+resellerRoutes.patch('/vouchers/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z.object({ status: z.enum(['active', 'disabled']) }).parse(await c.req.json())
+  const [updated] = await db
+    .update(accessVouchers)
+    .set({ status: body.status })
+    .where(and(eq(accessVouchers.id, c.req.param('id')), eq(accessVouchers.tenantId, tenant.id)))
+    .returning()
+  if (!updated) return c.json({ error: 'Voucher tidak ditemukan' }, 404)
+  return c.json({ voucher: updated })
+})
+
+resellerRoutes.get('/vouchers/export', async (c) => {
+  const tenant = tenantOf(c)
+  const vouchers = await listVouchers(tenant.id)
+  const headers = ['kode', 'paket', 'kuota', 'terpakai', 'berlaku_sampai', 'status', 'catatan']
+  const rows = vouchers.map((voucher) => [
+    voucher.code,
+    voucher.packageName,
+    voucher.maxUses,
+    voucher.usedCount,
+    voucher.expiresAt ? new Date(voucher.expiresAt).toISOString() : '',
+    voucher.status,
+    voucher.note ?? '',
+  ])
+  const csv = '\uFEFF' + [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
+  return c.body(csv, 200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="voucher-${tenant.slug}.csv"`,
+  })
 })
 
 const csvCell = (value: unknown) => {
