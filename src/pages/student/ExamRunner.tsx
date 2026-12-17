@@ -54,6 +54,12 @@ interface Payload {
   sections: Section[]
   groups: Group[]
   items: Item[]
+  policy?: {
+    maxViolations: number
+    blockCopy: boolean
+    blockPaste: boolean
+    blockContextMenu: boolean
+  }
 }
 
 export default function ExamRunner() {
@@ -153,16 +159,19 @@ export default function ExamRunner() {
       if (!attempt || attempt.status !== 'in_progress') return
       setViolations((v) => v + 1)
       try {
-        const res = await api.post<{ integrityScore: number; flagged: boolean; autoSubmitted: boolean }>(
-          `/api/t/${slug}/student/attempts/${attempt.id}/violations`,
-          { token: attempt.token, type, meta },
-        )
+        const res = await api.post<{
+          integrityScore: number
+          flagged: boolean
+          autoSubmitted: boolean
+          majors: number
+          maxViolations: number
+        }>(`/api/t/${slug}/student/attempts/${attempt.id}/violations`, { token: attempt.token, type, meta })
         setIntegrity(res.integrityScore)
         if (res.autoSubmitted) {
           submittingRef.current = true
           navigate(`/${slug}/app/hasil/${attempt.id}`)
         } else {
-          setNotice(t('student.violation'))
+          setNotice(`${t('student.violation')} (${res.majors}/${res.maxViolations})`)
           setTimeout(() => setNotice(''), 3500)
         }
       } catch {
@@ -186,13 +195,14 @@ export default function ExamRunner() {
         setFullscreenLost(false)
       }
     }
+    const policy = data?.policy
     const block = (type: string) => (e: Event) => {
       e.preventDefault()
       record(type)
     }
-    const onCopy = block('copy_attempt')
-    const onPaste = block('paste_attempt')
-    const onContext = block('context_menu')
+    const onCopy = policy?.blockCopy === false ? null : block('copy_attempt')
+    const onPaste = policy?.blockPaste === false ? null : block('paste_attempt')
+    const onContext = policy?.blockContextMenu === false ? null : block('context_menu')
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
       if (
@@ -212,21 +222,21 @@ export default function ExamRunner() {
 
     document.addEventListener('visibilitychange', onVisibility)
     document.addEventListener('fullscreenchange', onFullscreen)
-    document.addEventListener('copy', onCopy)
-    document.addEventListener('paste', onPaste)
-    document.addEventListener('contextmenu', onContext)
+    if (onCopy) document.addEventListener('copy', onCopy)
+    if (onPaste) document.addEventListener('paste', onPaste)
+    if (onContext) document.addEventListener('contextmenu', onContext)
     document.addEventListener('keydown', onKey)
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
       document.removeEventListener('fullscreenchange', onFullscreen)
-      document.removeEventListener('copy', onCopy)
-      document.removeEventListener('paste', onPaste)
-      document.removeEventListener('contextmenu', onContext)
+      if (onCopy) document.removeEventListener('copy', onCopy)
+      if (onPaste) document.removeEventListener('paste', onPaste)
+      if (onContext) document.removeEventListener('contextmenu', onContext)
       document.removeEventListener('keydown', onKey)
       window.removeEventListener('beforeunload', onBeforeUnload)
     }
-  }, [attempt, record, started])
+  }, [attempt, record, started, data?.policy])
 
   const submit = useCallback(
     async (auto = false) => {
@@ -282,6 +292,15 @@ export default function ExamRunner() {
     navigate(`/${slug}/app/hasil/${attempt.id}`, { replace: true })
   }
 
+  const policy = data.policy
+  const examRules = [
+    t('student.ruleFullscreen'),
+    t('student.ruleTab'),
+    ...(policy && (policy.blockCopy || policy.blockPaste || policy.blockContextMenu) ? [t('student.ruleCopy')] : []),
+    t('student.ruleAudio'),
+    t('student.ruleAuto'),
+  ]
+
   if (!started) {
     return (
       <div className="grid min-h-screen place-items-center bg-ink-900 px-5 py-10">
@@ -289,13 +308,7 @@ export default function ExamRunner() {
           <p className="text-xs font-bold uppercase tracking-wider text-brand-600">{attempt.examTitle}</p>
           <h1 className="mt-2 text-2xl font-extrabold">{t('student.examRules')}</h1>
           <ul className="mt-4 space-y-2.5 text-sm text-ink-600">
-            {[
-              t('student.ruleFullscreen'),
-              t('student.ruleTab'),
-              t('student.ruleCopy'),
-              t('student.ruleAudio'),
-              t('student.ruleAuto'),
-            ].map((rule) => (
+            {examRules.map((rule) => (
               <li key={rule} className="flex gap-2">
                 <Check size={16} className="mt-0.5 shrink-0 text-emerald-600" />
                 {rule}

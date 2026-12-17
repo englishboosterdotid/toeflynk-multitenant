@@ -31,6 +31,7 @@ import ResellerStudents from './pages/reseller/Students'
 import ResellerOrders from './pages/reseller/Orders'
 import ResellerLedger from './pages/reseller/Ledger'
 import ResellerAttempts from './pages/reseller/Attempts'
+import ResellerResultsReport from './pages/reseller/ResultsReport'
 import ResellerCertificates from './pages/reseller/Certificates'
 import ResellerSettings from './pages/reseller/Settings'
 import ResellerSubscription from './pages/reseller/Subscription'
@@ -392,6 +393,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerAttempts />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/laporan"
+          element={
+            <RequireStaff>
+              <ResellerResultsReport />
             </RequireStaff>
           }
         />

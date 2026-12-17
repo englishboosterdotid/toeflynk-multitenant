@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ShieldAlert } from 'lucide-react'
+import { Download, Printer, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Spinner, StatusBadge } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { dateTime } from '../../lib/format'
@@ -50,14 +50,28 @@ export default function ResellerAttempts() {
   const { t } = useI18n()
   const queryClient = useQueryClient()
   const [flaggedOnly, setFlaggedOnly] = useState(false)
+  const [examFilter, setExamFilter] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const [scores, setScores] = useState<Record<string, number>>({})
 
-  const list = useQuery({
-    queryKey: ['reseller-attempts', slug, flaggedOnly],
-    queryFn: () => api.get<{ attempts: AttemptRow[] }>(`/api/t/${slug}/admin/attempts${flaggedOnly ? '?flagged=1' : ''}`),
+  const exams = useQuery({
+    queryKey: ['reseller-exams', slug],
+    queryFn: () => api.get<{ exams: { id: string; title: string }[] }>(`/api/t/${slug}/admin/exams`),
   })
+
+  const list = useQuery({
+    queryKey: ['reseller-attempts', slug, flaggedOnly, examFilter],
+    queryFn: () => {
+      const params = new URLSearchParams()
+      if (flaggedOnly) params.set('flagged', '1')
+      if (examFilter) params.set('examId', examFilter)
+      const qs = params.toString()
+      return api.get<{ attempts: AttemptRow[] }>(`/api/t/${slug}/admin/attempts${qs ? `?${qs}` : ''}`)
+    },
+  })
+
+  const exportQuery = examFilter ? `?examId=${encodeURIComponent(examFilter)}` : ''
 
   const detail = useQuery({
     queryKey: ['reseller-attempt', slug, selected],
@@ -90,11 +104,34 @@ export default function ResellerAttempts() {
 
   return (
     <ResellerLayout slug={slug} title={`${t('reseller.attempts')} · ${slug}`} subtitle={`${rows.length} attempt`}>
-      <div className="mb-4 flex items-center justify-between">
-        <label className="inline-flex items-center gap-2 text-sm font-medium text-ink-600">
-          <input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} />
-          {t('reseller.flagged')} saja
-        </label>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-2 text-sm font-medium text-ink-600">
+            <input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} />
+            {t('reseller.flagged')} saja
+          </label>
+          <select
+            aria-label="Filter ujian"
+            className="input w-auto py-1.5 text-xs"
+            value={examFilter}
+            onChange={(e) => setExamFilter(e.target.value)}
+          >
+            <option value="">Semua ujian</option>
+            {(exams.data?.exams ?? []).map((exam) => (
+              <option key={exam.id} value={exam.id}>
+                {exam.title}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <a href={`/api/t/${slug}/admin/results/export${exportQuery}`} className="btn-ghost px-3 py-1.5 text-xs" download>
+            <Download size={14} /> Ekspor CSV
+          </a>
+          <Link to={`/${slug}/admin/laporan${exportQuery}`} className="btn-ghost px-3 py-1.5 text-xs">
+            <Printer size={14} /> Laporan / PDF
+          </Link>
+        </div>
       </div>
 
       {list.isLoading ? (

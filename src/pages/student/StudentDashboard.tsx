@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
+  CalendarClock,
   CheckCircle2,
   Clock,
   CreditCard,
   FileText,
+  KeyRound,
   Loader2,
   PlayCircle,
   RefreshCw,
@@ -43,6 +45,11 @@ interface Catalog {
     attemptsUsed: number
     expiresAt: string
     status: string
+    examTitle?: string | null
+    requiresToken?: boolean
+    scheduleStart?: string | null
+    scheduleEnd?: string | null
+    examActive?: boolean
   }[]
 }
 
@@ -103,6 +110,9 @@ export default function StudentDashboard() {
   const [promoError, setPromoError] = useState('')
   const [voucherInput, setVoucherInput] = useState('')
   const [voucherResult, setVoucherResult] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
+  const [tokenFor, setTokenFor] = useState<Catalog['entitlements'][number] | null>(null)
+  const [tokenInput, setTokenInput] = useState('')
+  const [startNotice, setStartNotice] = useState('')
   const embeddedToken = useRef<string | null>(null)
 
   const tenantInfo = useQuery({
@@ -129,12 +139,36 @@ export default function StudentDashboard() {
   })
 
   const start = useMutation({
-    mutationFn: (examId: string) => api.post<{ attempt: { id: string } }>(`/api/t/${slug}/student/attempts`, { examId }),
+    mutationFn: (input: { examId: string; accessToken?: string }) =>
+      api.post<{ attempt: { id: string } }>(`/api/t/${slug}/student/attempts`, input),
     onSuccess: (data) => {
+      setTokenFor(null)
+      setTokenInput('')
+      setStartNotice('')
       queryClient.invalidateQueries({ queryKey: ['catalog', slug] })
       navigate(`/${slug}/app/ujian/${data.attempt.id}`)
     },
   })
+
+  const beginExam = (ent: Catalog['entitlements'][number]) => {
+    const now = Date.now()
+    setStartNotice('')
+    start.reset()
+    if (ent.scheduleStart && now < new Date(ent.scheduleStart).getTime()) {
+      setStartNotice(`Ujian belum dibuka. Jadwal mulai ${dateTime(ent.scheduleStart)}.`)
+      return
+    }
+    if (ent.scheduleEnd && now > new Date(ent.scheduleEnd).getTime()) {
+      setStartNotice(`Jadwal ujian sudah berakhir (${dateTime(ent.scheduleEnd)}).`)
+      return
+    }
+    if (ent.requiresToken) {
+      setTokenInput('')
+      setTokenFor(ent)
+      return
+    }
+    start.mutate({ examId: ent.examId })
+  }
 
   const refreshAfterPaid = () => {
     queryClient.invalidateQueries({ queryKey: ['catalog', slug] })
@@ -335,6 +369,11 @@ export default function StudentDashboard() {
         <Stat label={t('student.history')} value={done.length} icon={<FileText size={18} />} />
       </div>
 
+      {startNotice ? (
+        <div className="mt-4">
+          <Alert tone="warn">{startNotice}</Alert>
+        </div>
+      ) : null}
       {start.error ? (
         <div className="mt-4">
           <Alert tone="error">{start.error instanceof ApiError ? start.error.message : 'Gagal memulai ujian'}</Alert>
@@ -439,10 +478,25 @@ export default function StudentDashboard() {
                   <p className="mt-3 flex items-center gap-1.5 text-xs text-ink-500">
                     <Clock size={13} /> {t('student.validUntil')} {dateOnly(ent.expiresAt)}
                   </p>
+                  {ent.requiresToken ? (
+                    <p className="mt-1 flex items-center gap-1.5 text-[11px] font-semibold text-amber-600">
+                      <KeyRound size={12} /> Butuh token ujian
+                    </p>
+                  ) : null}
+                  {ent.scheduleStart || ent.scheduleEnd ? (
+                    <p className="mt-1 flex items-start gap-1.5 text-[11px] text-ink-400">
+                      <CalendarClock size={12} className="mt-0.5 shrink-0" />
+                      <span>
+                        {ent.scheduleStart ? dateTime(ent.scheduleStart) : 'Kapan saja'}
+                        {' – '}
+                        {ent.scheduleEnd ? dateTime(ent.scheduleEnd) : 'tanpa batas'}
+                      </span>
+                    </p>
+                  ) : null}
                   <Button
                     className="mt-4 w-full"
                     disabled={remaining <= 0 || start.isPending}
-                    onClick={() => start.mutate(ent.examId)}
+                    onClick={() => beginExam(ent)}
                   >
                     {start.isPending ? t('common.loading') : t('student.startExam')} <ArrowRight size={16} />
                   </Button>
@@ -634,6 +688,66 @@ export default function StudentDashboard() {
       ) : null}
 
       {examOptions.length === 0 ? null : null}
+
+      <Modal
+        open={Boolean(tokenFor)}
+        onClose={() => {
+          setTokenFor(null)
+          setTokenInput('')
+          start.reset()
+        }}
+        title="Token ujian"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setTokenFor(null)
+                setTokenInput('')
+                start.reset()
+              }}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              disabled={!tokenInput.trim() || start.isPending}
+              onClick={() => tokenFor && start.mutate({ examId: tokenFor.examId, accessToken: tokenInput })}
+            >
+              {start.isPending ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" /> Memeriksa…
+                </>
+              ) : (
+                <>
+                  <KeyRound size={15} /> Mulai ujian
+                </>
+              )}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {start.error ? (
+            <Alert tone="error">{start.error instanceof ApiError ? start.error.message : 'Token ujian tidak valid'}</Alert>
+          ) : null}
+          <p className="text-sm text-ink-500">
+            Ujian <b>{tokenFor?.examTitle ?? tokenFor?.examType.replace(/_/g, ' ')}</b> memerlukan token dari pengajar. Masukkan token untuk memulai.
+          </p>
+          <input
+            className="input font-mono uppercase"
+            value={tokenInput}
+            maxLength={40}
+            placeholder="TOKEN-UJIAN"
+            autoFocus
+            onChange={(event) => setTokenInput(event.target.value.toUpperCase())}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && tokenInput.trim() && tokenFor) {
+                start.mutate({ examId: tokenFor.examId, accessToken: tokenInput })
+              }
+            }}
+          />
+        </div>
+      </Modal>
 
       <Modal
         open={Boolean(payOrder)}

@@ -147,3 +147,51 @@ export function isMajorViolation(type: string): boolean {
   const row = VIOLATION_LABEL[type as ViolationType]
   return row ? row.severity === 'major' : false
 }
+
+/* ------------------------------------------------------------------ */
+/* Kebijakan anti-cheat per ujian                                      */
+/* ------------------------------------------------------------------ */
+
+export interface ExamSettings {
+  /** Jumlah pelanggaran major sebelum attempt ditandai & dikumpulkan otomatis. */
+  maxViolations?: number
+  blockCopy?: boolean
+  blockPaste?: boolean
+  blockContextMenu?: boolean
+}
+
+export interface ExamPolicy {
+  maxViolations: number
+  blockCopy: boolean
+  blockPaste: boolean
+  blockContextMenu: boolean
+}
+
+export const DEFAULT_EXAM_POLICY: ExamPolicy = {
+  maxViolations: 5,
+  blockCopy: true,
+  blockPaste: true,
+  blockContextMenu: true,
+}
+
+/**
+ * Gabungkan kebijakan ujian dengan fallback template. `maxViolations` ujian
+ * menang atas template; sakelar blokir default aktif.
+ */
+export function resolveExamPolicy(
+  examSettings?: ExamSettings | null,
+  templateSettings?: { maxViolations?: number } | null,
+): ExamPolicy {
+  const raw = examSettings ?? {}
+  const threshold = raw.maxViolations ?? templateSettings?.maxViolations ?? DEFAULT_EXAM_POLICY.maxViolations
+  const numeric = Number(threshold)
+  const clamped = Number.isFinite(numeric)
+    ? Math.min(20, Math.max(1, Math.round(numeric)))
+    : DEFAULT_EXAM_POLICY.maxViolations
+  return {
+    maxViolations: clamped,
+    blockCopy: raw.blockCopy ?? DEFAULT_EXAM_POLICY.blockCopy,
+    blockPaste: raw.blockPaste ?? DEFAULT_EXAM_POLICY.blockPaste,
+    blockContextMenu: raw.blockContextMenu ?? DEFAULT_EXAM_POLICY.blockContextMenu,
+  }
+}

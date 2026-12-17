@@ -11,6 +11,7 @@ import {
 import type {
   AttemptStatus,
   BrandConfig,
+  ExamSettings,
   ExamType,
   Option,
   OrderStatus,
@@ -253,6 +254,13 @@ export const exams = pgTable(
     title: text('title').notNull(),
     description: text('description'),
     isActive: boolean('is_active').notNull().default(true),
+    /** Jendela waktu ujian (null = kapan saja). */
+    scheduleStart: ts('schedule_start'),
+    scheduleEnd: ts('schedule_end'),
+    /** Token ujian opsional; dibandingkan tanpa membedakan huruf besar/kecil. */
+    accessToken: text('access_token'),
+    /** Kebijakan anti-cheat khusus ujian ini (menimpa default template). */
+    settingsJson: jsonb('settings_json').$type<ExamSettings>(),
     createdAt: created,
   },
   (t) => ({

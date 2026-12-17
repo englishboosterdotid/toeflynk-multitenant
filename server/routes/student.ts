@@ -44,7 +44,8 @@ import { formatScore, scoreAttempt, type ScoringBand } from '../services/scoring
 import { levelFor } from '../services/conversion'
 import { notifyTenantStaff } from '../services/notifications'
 import { redeemVoucher } from '../services/vouchers'
-import { VIOLATION_LABEL, isMajorViolation } from '../../shared/types'
+import { checkExamAccess } from '../services/exam-access'
+import { VIOLATION_LABEL, isMajorViolation, resolveExamPolicy } from '../../shared/types'
 
 export const studentRoutes = new Hono<AppEnv>()
 
@@ -103,6 +104,19 @@ studentRoutes.get('/catalog', async (c) => {
     .where(and(eq(entitlements.userId, user.id), eq(entitlements.tenantId, tenant.id)))
     .orderBy(desc(entitlements.createdAt))
 
+  const examRows = await db
+    .select({
+      id: exams.id,
+      title: exams.title,
+      accessToken: exams.accessToken,
+      scheduleStart: exams.scheduleStart,
+      scheduleEnd: exams.scheduleEnd,
+      isActive: exams.isActive,
+    })
+    .from(exams)
+    .where(eq(exams.tenantId, tenant.id))
+  const examMap = new Map(examRows.map((exam) => [exam.id, exam]))
+
   return c.json({
     packages: rows.map(({ pkg, exam }) => ({
       id: pkg.id,
@@ -116,15 +130,23 @@ studentRoutes.get('/catalog', async (c) => {
       attemptLimit: pkg.attemptLimit,
       features: pkg.featuresJson,
     })),
-    entitlements: ents.map((e) => ({
-      id: e.id,
-      examId: e.examId,
-      examType: e.examType,
-      attemptsTotal: e.attemptsTotal,
-      attemptsUsed: e.attemptsUsed,
-      expiresAt: e.expiresAt,
-      status: e.status,
-    })),
+    entitlements: ents.map((e) => {
+      const exam = examMap.get(e.examId)
+      return {
+        id: e.id,
+        examId: e.examId,
+        examType: e.examType,
+        attemptsTotal: e.attemptsTotal,
+        attemptsUsed: e.attemptsUsed,
+        expiresAt: e.expiresAt,
+        status: e.status,
+        examTitle: exam?.title ?? null,
+        requiresToken: Boolean(exam?.accessToken),
+        scheduleStart: exam?.scheduleStart ?? null,
+        scheduleEnd: exam?.scheduleEnd ?? null,
+        examActive: exam?.isActive ?? false,
+      }
+    }),
   })
 })
 
@@ -167,7 +189,11 @@ studentRoutes.post('/attempts', async (c) => {
   const tenant = c.get('tenant')!
   const user = c.get('user')!
   const body = z
-    .object({ examId: z.string().min(3), deviceFingerprint: z.string().max(120).optional() })
+    .object({
+      examId: z.string().min(3),
+      deviceFingerprint: z.string().max(120).optional(),
+      accessToken: z.string().max(40).optional(),
+    })
     .parse(await c.req.json())
 
   const [exam] = await db
@@ -191,6 +217,9 @@ studentRoutes.post('/attempts', async (c) => {
   if (running[0]) return c.json(await attemptPayload(running[0], true))
 
   const now = new Date()
+  const access = checkExamAccess(exam, { now, accessToken: body.accessToken })
+  if (!access.ok) return c.json({ error: access.error, code: access.code }, 403)
+
   const activeEntitlements = await db
     .select()
     .from(entitlements)
@@ -421,7 +450,7 @@ studentRoutes.post('/attempts/:id/violations', async (c) => {
         .where(eq(examTemplates.id, exam.templateVersionId))
         .limit(1)
     : [null]
-  const maxViolations = template?.settingsJson?.maxViolations ?? 5
+  const maxViolations = resolveExamPolicy(exam?.settingsJson, template?.settingsJson).maxViolations
 
   const flagged = majors >= maxViolations
   await db
@@ -435,10 +464,10 @@ studentRoutes.post('/attempts/:id/violations', async (c) => {
 
   if (flagged) {
     await finalizeAttempt(attempt.id)
-    return c.json({ integrityScore: integrity, flagged: true, autoSubmitted: true, majors, minors })
+    return c.json({ integrityScore: integrity, flagged: true, autoSubmitted: true, majors, minors, maxViolations })
   }
 
-  return c.json({ integrityScore: integrity, flagged: attempt.flagged, autoSubmitted: false, majors, minors })
+  return c.json({ integrityScore: integrity, flagged: attempt.flagged, autoSubmitted: false, majors, minors, maxViolations })
 })
 
 studentRoutes.post('/attempts/:id/submit', async (c) => {
@@ -857,6 +886,14 @@ async function ownedAttempt(id: string, c: any) {
 
 async function attemptPayload(attempt: typeof attempts.$inferSelect, includeToken = false) {
   const [exam] = await db.select().from(exams).where(eq(exams.id, attempt.examId)).limit(1)
+  const [template] = exam
+    ? await db
+        .select({ settingsJson: examTemplates.settingsJson })
+        .from(examTemplates)
+        .where(eq(examTemplates.id, exam.templateVersionId))
+        .limit(1)
+    : [null]
+  const policy = resolveExamPolicy(exam?.settingsJson, template?.settingsJson)
   const items = await db
     .select()
     .from(attemptItems)
@@ -894,6 +931,7 @@ async function attemptPayload(attempt: typeof attempts.$inferSelect, includeToke
       flagged: attempt.flagged,
       token: includeToken ? attempt.attemptToken : undefined,
     },
+    policy,
     sections,
     groups,
     items: items

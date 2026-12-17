@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { defaultSiteDocument } from '../../shared/blocks'
-import { VIOLATION_LABEL } from '../../shared/types'
+import { VIOLATION_LABEL, resolveExamPolicy } from '../../shared/types'
 import { config } from '../config'
 import { db } from '../db/client'
 import {
@@ -69,6 +69,8 @@ import { createCharge, getProvider, isCoreMethod } from '../services/payment'
 import { findOrCreateStudent, grantEntitlement, normalizeStudentEmail } from '../services/student-access'
 import { importStudentsCsv, studentImportTemplateCsv } from '../services/student-import'
 import { createVoucherBatch, listVouchers } from '../services/vouchers'
+import { normalizeAccessToken } from '../services/exam-access'
+import { loadTenantResults, resultsCsv, summarizeResults } from '../services/results-export'
 import { expireSubscriptionOrders, reconcileSubscriptionOrder } from '../services/subscriptions'
 import { setTenantTier } from '../services/tiers'
 import { rateLimit } from '../middleware/rate-limit'
@@ -799,10 +801,36 @@ resellerRoutes.get('/exams', async (c) => {
   })
 })
 
+const examSettingsSchema = z.object({
+  maxViolations: z.number().int().min(1).max(20).optional(),
+  blockCopy: z.boolean().optional(),
+  blockPaste: z.boolean().optional(),
+  blockContextMenu: z.boolean().optional(),
+})
+
+const examScheduleSchema = z.object({
+  scheduleStart: z.string().datetime().nullable().optional(),
+  scheduleEnd: z.string().datetime().nullable().optional(),
+  accessToken: z.string().max(40).nullable().optional(),
+})
+
+function parseScheduleDate(value: string | null | undefined): Date | null {
+  if (!value) return null
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) throw new Error('Tanggal jadwal tidak valid')
+  return date
+}
+
 resellerRoutes.post('/exams', async (c) => {
   const tenant = tenantOf(c)
   const body = z
-    .object({ templateVersionId: z.string().min(3), title: z.string().min(2).max(120), description: z.string().max(500).optional() })
+    .object({
+      templateVersionId: z.string().min(3),
+      title: z.string().min(2).max(120),
+      description: z.string().max(500).optional(),
+    })
+    .merge(examScheduleSchema)
+    .extend({ settings: examSettingsSchema.optional() })
     .parse(await c.req.json())
 
   const [template] = await db
@@ -811,6 +839,12 @@ resellerRoutes.post('/exams', async (c) => {
     .where(and(eq(examTemplates.id, body.templateVersionId), eq(examTemplates.status, 'active')))
     .limit(1)
   if (!template) return c.json({ error: 'Template tidak aktif atau tidak ditemukan' }, 404)
+
+  const scheduleStart = parseScheduleDate(body.scheduleStart)
+  const scheduleEnd = parseScheduleDate(body.scheduleEnd)
+  if (scheduleStart && scheduleEnd && scheduleEnd <= scheduleStart) {
+    return c.json({ error: 'Jadwal selesai harus setelah jadwal mulai' }, 400)
+  }
 
   const [created] = await db
     .insert(exams)
@@ -822,6 +856,10 @@ resellerRoutes.post('/exams', async (c) => {
       title: body.title,
       description: body.description,
       isActive: true,
+      scheduleStart,
+      scheduleEnd,
+      accessToken: normalizeAccessToken(body.accessToken) || null,
+      settingsJson: body.settings ? resolveExamPolicy(body.settings) : null,
     })
     .returning()
   return c.json({ exam: created }, 201)
@@ -830,14 +868,45 @@ resellerRoutes.post('/exams', async (c) => {
 resellerRoutes.patch('/exams/:id', async (c) => {
   const tenant = tenantOf(c)
   const body = z
-    .object({ title: z.string().min(2).max(120).optional(), description: z.string().max(500).optional(), isActive: z.boolean().optional() })
+    .object({
+      title: z.string().min(2).max(120).optional(),
+      description: z.string().max(500).optional(),
+      isActive: z.boolean().optional(),
+    })
+    .merge(examScheduleSchema)
+    .extend({ settings: examSettingsSchema.optional() })
     .parse(await c.req.json())
+
+  const [existing] = await db
+    .select()
+    .from(exams)
+    .where(and(eq(exams.id, c.req.param('id')), eq(exams.tenantId, tenant.id)))
+    .limit(1)
+  if (!existing) return c.json({ error: 'Ujian tidak ditemukan' }, 404)
+
+  const scheduleStart =
+    body.scheduleStart !== undefined ? parseScheduleDate(body.scheduleStart) : existing.scheduleStart
+  const scheduleEnd = body.scheduleEnd !== undefined ? parseScheduleDate(body.scheduleEnd) : existing.scheduleEnd
+  if (scheduleStart && scheduleEnd && scheduleEnd <= scheduleStart) {
+    return c.json({ error: 'Jadwal selesai harus setelah jadwal mulai' }, 400)
+  }
+
+  const patch: Record<string, any> = {}
+  if (body.title !== undefined) patch.title = body.title
+  if (body.description !== undefined) patch.description = body.description
+  if (body.isActive !== undefined) patch.isActive = body.isActive
+  if (body.scheduleStart !== undefined) patch.scheduleStart = scheduleStart
+  if (body.scheduleEnd !== undefined) patch.scheduleEnd = scheduleEnd
+  if (body.accessToken !== undefined) patch.accessToken = normalizeAccessToken(body.accessToken) || null
+  if (body.settings !== undefined) {
+    patch.settingsJson = resolveExamPolicy({ ...(existing.settingsJson ?? {}), ...body.settings })
+  }
+
   const [updated] = await db
     .update(exams)
-    .set(body)
-    .where(and(eq(exams.id, c.req.param('id')), eq(exams.tenantId, tenant.id)))
+    .set(patch)
+    .where(and(eq(exams.id, existing.id), eq(exams.tenantId, tenant.id)))
     .returning()
-  if (!updated) return c.json({ error: 'Ujian tidak ditemukan' }, 404)
   return c.json({ exam: updated })
 })
 
@@ -954,16 +1023,16 @@ resellerRoutes.post('/payouts', async (c) => {
 resellerRoutes.get('/attempts', async (c) => {
   const tenant = tenantOf(c)
   const flaggedOnly = c.req.query('flagged') === '1'
+  const examId = c.req.query('examId') || undefined
+  const filters = [eq(attempts.tenantId, tenant.id)]
+  if (flaggedOnly) filters.push(eq(attempts.flagged, true))
+  if (examId) filters.push(eq(attempts.examId, examId))
   const rows = await db
     .select({ attempt: attempts, exam: exams, user: users })
     .from(attempts)
     .innerJoin(exams, eq(exams.id, attempts.examId))
     .innerJoin(users, eq(users.id, attempts.userId))
-    .where(
-      flaggedOnly
-        ? and(eq(attempts.tenantId, tenant.id), eq(attempts.flagged, true))
-        : eq(attempts.tenantId, tenant.id),
-    )
+    .where(and(...filters))
     .orderBy(desc(attempts.startedAt))
     .limit(200)
   return c.json({
@@ -980,6 +1049,27 @@ resellerRoutes.get('/attempts', async (c) => {
       startedAt: attempt.startedAt,
       submittedAt: attempt.submittedAt,
     })),
+  })
+})
+
+/* ------------------------- ekspor hasil ujian ------------------------ */
+
+resellerRoutes.get('/results', async (c) => {
+  const tenant = tenantOf(c)
+  const examId = c.req.query('examId') || undefined
+  const status = (c.req.query('status') || undefined) as any
+  const rows = await loadTenantResults(tenant.id, { examId, status })
+  return c.json({ results: rows, summary: summarizeResults(rows) })
+})
+
+resellerRoutes.get('/results/export', async (c) => {
+  const tenant = tenantOf(c)
+  const examId = c.req.query('examId') || undefined
+  const status = (c.req.query('status') || undefined) as any
+  const rows = await loadTenantResults(tenant.id, { examId, status })
+  return c.body(resultsCsv(rows), 200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="hasil-ujian-${tenant.slug}.csv"`,
   })
 })
 
