@@ -210,6 +210,44 @@ export function Tabs<T extends string>({
   )
 }
 
+/** Kontrol halaman standar untuk daftar yang sudah server-side pagination. */
+export function Pager({
+  page,
+  total,
+  limit,
+  onPage,
+  label = 'data',
+}: {
+  page: number
+  total: number
+  limit: number
+  onPage: (page: number) => void
+  label?: string
+}) {
+  const totalPages = Math.max(1, Math.ceil(total / limit))
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 px-4 py-3 text-xs text-ink-500">
+      <span>
+        Menampilkan {(page - 1) * limit + 1}–{Math.min(page * limit, total)} dari {total} {label}
+      </span>
+      <div className="flex items-center gap-2">
+        <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={page <= 1} onClick={() => onPage(Math.max(1, page - 1))}>
+          Sebelumnya
+        </Button>
+        <span className="font-semibold text-ink-700">{page} / {totalPages}</span>
+        <Button
+          variant="ghost"
+          className="px-3 py-1.5 text-xs"
+          disabled={page >= totalPages}
+          onClick={() => onPage(Math.min(totalPages, page + 1))}
+        >
+          Berikutnya
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 export function Spinner({ label }: { label?: string }) {
   return (
     <div className="flex items-center justify-center gap-3 py-16 text-sm text-ink-500">

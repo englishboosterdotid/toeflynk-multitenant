@@ -23,6 +23,7 @@ import {
   orders,
   packages,
   questionBank,
+  refundRequests,
   scoreBands,
   scoringProfiles,
   templateSections,
@@ -1048,6 +1049,90 @@ studentRoutes.get('/orders', async (c) => {
       createdAt: order.createdAt,
     })),
   })
+})
+
+/* --------------------------- permintaan refund --------------------------- */
+
+studentRoutes.get('/refunds', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const rows = await db
+    .select({ request: refundRequests, invoiceNo: orders.invoiceNo, amountIdr: orders.amountIdr })
+    .from(refundRequests)
+    .innerJoin(orders, eq(orders.id, refundRequests.orderId))
+    .where(and(eq(refundRequests.tenantId, tenant.id), eq(refundRequests.userId, user.id)))
+    .orderBy(desc(refundRequests.createdAt))
+    .limit(50)
+  return c.json({
+    refunds: rows.map(({ request, invoiceNo, amountIdr }) => ({
+      id: request.id,
+      orderId: request.orderId,
+      invoiceNo,
+      amountIdr,
+      reason: request.reason,
+      status: request.status,
+      reviewNote: request.reviewNote,
+      createdAt: request.createdAt,
+      reviewedAt: request.reviewedAt,
+    })),
+  })
+})
+
+studentRoutes.post('/refunds', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const body = z
+    .object({
+      orderId: z.string().min(3).max(60),
+      reason: z.string().min(10).max(500),
+    })
+    .parse(await c.req.json())
+
+  const [order] = await db
+    .select()
+    .from(orders)
+    .where(
+      and(
+        eq(orders.id, body.orderId),
+        eq(orders.tenantId, tenant.id),
+        eq(orders.userId, user.id),
+      ),
+    )
+    .limit(1)
+  if (!order) return c.json({ error: 'Pesanan tidak ditemukan' }, 404)
+  if (order.status !== 'paid' && order.status !== 'fulfilled') {
+    return c.json({ error: 'Hanya pesanan yang sudah dibayar yang dapat diajukan refund' }, 400)
+  }
+
+  const [existing] = await db
+    .select({ id: refundRequests.id, status: refundRequests.status })
+    .from(refundRequests)
+    .where(and(eq(refundRequests.tenantId, tenant.id), eq(refundRequests.orderId, order.id)))
+    .limit(1)
+  if (existing) {
+    return c.json({ error: `Pengajuan refund untuk pesanan ini sudah ada (${existing.status})` }, 409)
+  }
+
+  const [request] = await db
+    .insert(refundRequests)
+    .values({
+      id: newId('ref'),
+      tenantId: tenant.id,
+      orderId: order.id,
+      userId: user.id,
+      reason: body.reason.trim(),
+    })
+    .returning()
+  await db.insert(notifications).values({
+    id: newId('ntf'),
+    tenantId: tenant.id,
+    userId: user.id,
+    type: 'refund_requested',
+    title: 'Pengajuan refund diterima',
+    body: `Pengajuan refund untuk ${order.invoiceNo} sedang ditinjau Penyelenggara.`,
+    href: `/${tenant.slug}/app/pesanan`,
+  })
+  return c.json({ request }, 201)
 })
 
 /* ----------------------------- helper ----------------------------- */

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Loader2, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Alert, Button, Field, Input, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
+import { Alert, Button, Field, Input, Pager, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
 import { api, uploadFile } from '../../lib/api'
 import { dateTime } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
@@ -288,9 +288,25 @@ interface EmailLogRow {
 
 /** Riwayat email tenant — tanpa isi email, cukup untuk menjawab pertanyaan siswa. */
 function EmailLogCard({ slug }: { slug: string }) {
+  const [page, setPage] = useState(1)
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search)
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [search])
   const { data, isLoading } = useQuery({
-    queryKey: ['reseller-emails', slug],
-    queryFn: () => api.get<{ emails: EmailLogRow[] }>(`/api/t/${slug}/admin/emails`),
+    queryKey: ['reseller-emails', slug, page, debouncedSearch],
+    queryFn: () => {
+      const params = new URLSearchParams({ page: String(page), limit: '50' })
+      if (debouncedSearch) params.set('q', debouncedSearch)
+      return api.get<{ emails: EmailLogRow[]; total: number; page: number; limit: number }>(
+        `/api/t/${slug}/admin/emails?${params}`,
+      )
+    },
   })
   const rows = data?.emails ?? []
 
@@ -300,10 +316,13 @@ function EmailLogCard({ slug }: { slug: string }) {
         <div>
           <h2 className="text-sm font-bold text-ink-900">Riwayat email</h2>
           <p className="mt-0.5 text-xs text-ink-500">
-            Status pengiriman 100 email terakhir milik tenant ini (undangan, struk, pengumuman, balasan tiket).
+            Status pengiriman email milik tenant ini (undangan, struk, pengumuman, balasan tiket).
           </p>
         </div>
-        <span className="text-[11px] text-ink-400">{rows.length} email</span>
+        <div className="flex items-center gap-2">
+          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari penerima/subjek…" className="w-48" />
+          <span className="text-[11px] text-ink-400">{data?.total ?? 0} email</span>
+        </div>
       </div>
       {isLoading ? (
         <Spinner />
@@ -337,6 +356,7 @@ function EmailLogCard({ slug }: { slug: string }) {
               ))}
             </tbody>
           </table>
+          <Pager page={page} total={data?.total ?? 0} limit={50} onPage={setPage} label="email" />
         </div>
       )}
     </div>

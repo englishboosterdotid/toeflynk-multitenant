@@ -10,6 +10,7 @@ import {
   Field,
   Input,
   Modal,
+  Pager,
   Select,
   Spinner,
   StatusBadge,
@@ -62,6 +63,15 @@ export default function ResellerCertificates() {
 
   const [tab, setTab] = useState<'list' | 'template'>('list')
   const [query, setQuery] = useState('')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearch(query)
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [query])
   const [revoking, setRevoking] = useState<CertificateRow | null>(null)
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
@@ -72,8 +82,14 @@ export default function ResellerCertificates() {
   const backgroundInput = useRef<HTMLInputElement>(null)
 
   const { data, isLoading } = useQuery({
-    queryKey: ['reseller-certificates', slug],
-    queryFn: () => api.get<{ certificates: CertificateRow[] }>(`/api/t/${slug}/admin/certificates`),
+    queryKey: ['reseller-certificates', slug, page, search],
+    queryFn: () => {
+      const params = new URLSearchParams({ page: String(page), limit: '50' })
+      if (search) params.set('q', search)
+      return api.get<{ certificates: CertificateRow[]; total: number; page: number; limit: number }>(
+        `/api/t/${slug}/admin/certificates?${params}`,
+      )
+    },
   })
 
   const templateQuery = useQuery({
@@ -370,6 +386,7 @@ export default function ResellerCertificates() {
               ))}
             </tbody>
           </table>
+          <Pager page={page} total={data?.total ?? 0} limit={50} onPage={setPage} label="sertifikat" />
         </div>
       )}
 

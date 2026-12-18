@@ -31,6 +31,7 @@ import {
   payouts,
   promoCodes,
   promoRedemptions,
+  refundRequests,
   questionBank,
   subscriptionOrders,
   subscriptionPlans,
@@ -76,6 +77,7 @@ import { createVoucherBatch, listVouchers } from '../services/vouchers'
 import { normalizeAccessToken } from '../services/exam-access'
 import { createAnnouncement, listAnnouncements } from '../services/announcements'
 import { recordAudit } from '../services/audit'
+import { revokeOrderAccess } from '../services/refund-access'
 import { sendPushToUsers } from '../services/push'
 import { loadTenantResults, resultsCsv, summarizeResults } from '../services/results-export'
 import { expireSubscriptionOrders, reconcileSubscriptionOrder } from '../services/subscriptions'
@@ -823,6 +825,17 @@ resellerRoutes.delete('/staff/:userId', async (c) => {
 /** Riwayat email tenant (tanpa payload sensitif) untuk kebutuhan dukungan. */
 resellerRoutes.get('/emails', async (c) => {
   const tenant = tenantOf(c)
+  const page = Math.max(1, Number(c.req.query('page')) || 1)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
+  const q = c.req.query('q')?.trim().toLowerCase() || undefined
+  const filters = [eq(mailLog.tenantId, tenant.id)]
+  if (q) filters.push(sql`(lower(${mailLog.to}) like ${`%${q}%`} or lower(${mailLog.subject}) like ${`%${q}%`})`)
+  const where = and(...filters)
+
+  const [countRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(mailLog)
+    .where(where)
   const rows = await db
     .select({
       id: mailLog.id,
@@ -835,10 +848,11 @@ resellerRoutes.get('/emails', async (c) => {
       createdAt: mailLog.createdAt,
     })
     .from(mailLog)
-    .where(eq(mailLog.tenantId, tenant.id))
+    .where(where)
     .orderBy(desc(mailLog.createdAt))
-    .limit(100)
-  return c.json({ emails: rows })
+    .limit(limit)
+    .offset((page - 1) * limit)
+  return c.json({ emails: rows, total: countRow?.n ?? 0, page, limit })
 })
 
 /* ---------------------------- pengumuman ---------------------------- */
@@ -979,7 +993,10 @@ resellerRoutes.post('/students/import', async (c) => {
 
 resellerRoutes.get('/vouchers', async (c) => {
   const tenant = tenantOf(c)
-  return c.json({ vouchers: await listVouchers(tenant.id) })
+  const page = Math.max(1, Number(c.req.query('page')) || 1)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
+  const q = c.req.query('q') || undefined
+  return c.json(await listVouchers(tenant.id, { page, limit, q }))
 })
 
 resellerRoutes.post('/vouchers', async (c) => {
@@ -1057,7 +1074,7 @@ resellerRoutes.patch('/vouchers/:id', async (c) => {
 
 resellerRoutes.get('/vouchers/export', async (c) => {
   const tenant = tenantOf(c)
-  const vouchers = await listVouchers(tenant.id)
+  const { vouchers } = await listVouchers(tenant.id, { page: 1, limit: 5000 })
   const headers = ['kode', 'paket', 'kuota', 'terpakai', 'berlaku_sampai', 'status', 'catatan']
   const rows = vouchers.map((voucher) => [
     voucher.code,
@@ -1548,51 +1565,7 @@ resellerRoutes.post('/orders/:id/revoke-access', async (c) => {
   }
 
   const reason = body.reason?.trim() || `Refund/chargeback ${order.invoiceNo}`
-  const now = new Date()
-  const ents = await db
-    .select({ id: entitlements.id })
-    .from(entitlements)
-    .where(and(eq(entitlements.tenantId, tenant.id), eq(entitlements.orderId, order.id)))
-
-  let revokedEntitlements = 0
-  let revokedCertificates = 0
-  if (ents.length) {
-    const entIds = ents.map((row) => row.id)
-    const updated = await db
-      .update(entitlements)
-      .set({ status: 'revoked' })
-      .where(
-        and(
-          eq(entitlements.tenantId, tenant.id),
-          inArray(entitlements.id, entIds),
-          ne(entitlements.status, 'revoked'),
-        ),
-      )
-      .returning({ id: entitlements.id })
-    revokedEntitlements = updated.length
-
-    const attemptRows = await db
-      .select({ id: attempts.id })
-      .from(attempts)
-      .where(and(eq(attempts.tenantId, tenant.id), inArray(attempts.entitlementId, entIds)))
-    if (attemptRows.length) {
-      const certs = await db
-        .update(certificates)
-        .set({ status: 'revoked', revokedAt: now, revokedReason: reason })
-        .where(
-          and(
-            eq(certificates.tenantId, tenant.id),
-            inArray(
-              certificates.attemptId,
-              attemptRows.map((row) => row.id),
-            ),
-            eq(certificates.status, 'valid'),
-          ),
-        )
-        .returning({ id: certificates.id })
-      revokedCertificates = certs.length
-    }
-  }
+  const { revokedEntitlements, revokedCertificates } = await revokeOrderAccess(tenant.id, order.id, reason)
 
   await recordAudit({
     tenantId: tenant.id,
@@ -1606,15 +1579,209 @@ resellerRoutes.post('/orders/:id/revoke-access', async (c) => {
   return c.json({ ok: true, revokedEntitlements, revokedCertificates })
 })
 
+/* -------------------------- pengajuan refund -------------------------- */
+
+resellerRoutes.get('/refunds', async (c) => {
+  const tenant = tenantOf(c)
+  const page = Math.max(1, Number(c.req.query('page')) || 1)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
+  const status = c.req.query('status') || undefined
+  const q = c.req.query('q')?.trim() || undefined
+
+  const filters = [eq(refundRequests.tenantId, tenant.id)]
+  if (status === 'pending' || status === 'approved' || status === 'rejected') {
+    filters.push(eq(refundRequests.status, status))
+  }
+  if (q) {
+    filters.push(sql`(lower(${orders.invoiceNo}) like ${`%${q.toLowerCase()}%`} or lower(${users.email}) like ${`%${q.toLowerCase()}%`})`)
+  }
+  const where = and(...filters)
+
+  const [countRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(refundRequests)
+    .innerJoin(orders, eq(orders.id, refundRequests.orderId))
+    .innerJoin(users, eq(users.id, refundRequests.userId))
+    .where(where)
+  const rows = await db
+    .select({
+      request: refundRequests,
+      invoiceNo: orders.invoiceNo,
+      amountIdr: orders.amountIdr,
+      orderStatus: orders.status,
+      name: users.name,
+      email: users.email,
+    })
+    .from(refundRequests)
+    .innerJoin(orders, eq(orders.id, refundRequests.orderId))
+    .innerJoin(users, eq(users.id, refundRequests.userId))
+    .where(where)
+    .orderBy(desc(refundRequests.createdAt))
+    .limit(limit)
+    .offset((page - 1) * limit)
+
+  const countRows = await db
+    .select({ status: refundRequests.status, n: sql<number>`count(*)::int` })
+    .from(refundRequests)
+    .where(eq(refundRequests.tenantId, tenant.id))
+    .groupBy(refundRequests.status)
+  const counts = { all: 0, pending: 0, approved: 0, rejected: 0 }
+  for (const row of countRows) {
+    counts.all += row.n
+    if (row.status === 'pending' || row.status === 'approved' || row.status === 'rejected') counts[row.status] = row.n
+  }
+
+  return c.json({
+    refunds: rows.map(({ request, invoiceNo, amountIdr, orderStatus, name, email }) => ({
+      id: request.id,
+      orderId: request.orderId,
+      invoiceNo,
+      amountIdr,
+      orderStatus,
+      userId: request.userId,
+      name,
+      email,
+      reason: request.reason,
+      status: request.status,
+      reviewNote: request.reviewNote,
+      reviewedBy: request.reviewedBy,
+      reviewedAt: request.reviewedAt,
+      createdAt: request.createdAt,
+    })),
+    total: countRow?.n ?? 0,
+    page,
+    limit,
+    counts,
+  })
+})
+
+async function loadPendingRefund(c: any) {
+  const tenant = tenantOf(c)
+  const [row] = await db
+    .select({ request: refundRequests, order: orders })
+    .from(refundRequests)
+    .innerJoin(orders, eq(orders.id, refundRequests.orderId))
+    .where(
+      and(
+        eq(refundRequests.id, c.req.param('id')),
+        eq(refundRequests.tenantId, tenant.id),
+      ),
+    )
+    .limit(1)
+  if (!row || row.request.status !== 'pending') return null
+  return { tenant, ...row }
+}
+
+resellerRoutes.post('/refunds/:id/approve', async (c) => {
+  const actor = c.get('user')!
+  const body = z.object({ reviewNote: z.string().max(500).optional() }).parse(await c.req.json().catch(() => ({})))
+  const found = await loadPendingRefund(c)
+  if (!found) return c.json({ error: 'Pengajuan refund tidak ditemukan atau sudah diproses' }, 404)
+  const { tenant, request, order } = found
+
+  const now = new Date()
+  const reason = body.reviewNote?.trim() || `Refund disetujui untuk ${order.invoiceNo}`
+  if (order.status !== 'refunded') {
+    await db
+      .update(orders)
+      .set({ status: 'refunded', reversedAt: now })
+      .where(and(eq(orders.id, order.id), eq(orders.tenantId, tenant.id)))
+  }
+  const revoked = await revokeOrderAccess(tenant.id, order.id, reason)
+  await db
+    .update(refundRequests)
+    .set({
+      status: 'approved',
+      reviewNote: body.reviewNote?.trim() || null,
+      reviewedBy: actor.id,
+      reviewedAt: now,
+    })
+    .where(eq(refundRequests.id, request.id))
+  await db.insert(notifications).values({
+    id: newId('ntf'),
+    tenantId: tenant.id,
+    userId: request.userId,
+    type: 'refund_approved',
+    title: 'Pengajuan refund disetujui',
+    body: `Refund untuk ${order.invoiceNo} telah disetujui. Akses terkait dinonaktifkan.`,
+    href: `/${tenant.slug}/app/pesanan`,
+  })
+  void sendPushToUsers([request.userId], {
+    title: 'Refund disetujui',
+    body: `Pengajuan refund ${order.invoiceNo} telah disetujui.`,
+    url: `/${tenant.slug}/app/pesanan`,
+    tag: `refund-${request.id}`,
+  }).catch(() => {})
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: actor.id,
+    action: 'refund.approve',
+    entity: 'refund_request',
+    entityId: request.id,
+    after: { invoiceNo: order.invoiceNo, ...revoked },
+  })
+  return c.json({ ok: true, ...revoked })
+})
+
+resellerRoutes.post('/refunds/:id/reject', async (c) => {
+  const actor = c.get('user')!
+  const body = z.object({ reviewNote: z.string().min(3).max(500) }).parse(await c.req.json())
+  const found = await loadPendingRefund(c)
+  if (!found) return c.json({ error: 'Pengajuan refund tidak ditemukan atau sudah diproses' }, 404)
+  const { tenant, request, order } = found
+
+  const now = new Date()
+  await db
+    .update(refundRequests)
+    .set({
+      status: 'rejected',
+      reviewNote: body.reviewNote.trim(),
+      reviewedBy: actor.id,
+      reviewedAt: now,
+    })
+    .where(eq(refundRequests.id, request.id))
+  await db.insert(notifications).values({
+    id: newId('ntf'),
+    tenantId: tenant.id,
+    userId: request.userId,
+    type: 'refund_rejected',
+    title: 'Pengajuan refund ditolak',
+    body: `Refund untuk ${order.invoiceNo} tidak disetujui: ${body.reviewNote.trim()}`.slice(0, 240),
+    href: `/${tenant.slug}/app/pesanan`,
+  })
+  void sendPushToUsers([request.userId], {
+    title: 'Refund ditolak',
+    body: `Pengajuan refund ${order.invoiceNo} tidak disetujui.`,
+    url: `/${tenant.slug}/app/pesanan`,
+    tag: `refund-${request.id}`,
+  }).catch(() => {})
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: actor.id,
+    action: 'refund.reject',
+    entity: 'refund_request',
+    entityId: request.id,
+    after: { invoiceNo: order.invoiceNo, reviewNote: body.reviewNote.trim() },
+  })
+  return c.json({ ok: true })
+})
+
 resellerRoutes.get('/ledger', async (c) => {
   const tenant = tenantOf(c)
+  const page = Math.max(1, Number(c.req.query('page')) || 1)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
+  const [countRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(ledger)
+    .where(eq(ledger.tenantId, tenant.id))
   const rows = await db
     .select()
     .from(ledger)
     .where(eq(ledger.tenantId, tenant.id))
     .orderBy(desc(ledger.createdAt))
-    .limit(200)
-  return c.json({ ledger: rows, balanceIdr: tenant.balanceIdr })
+    .limit(limit)
+    .offset((page - 1) * limit)
+  return c.json({ ledger: rows, total: countRow?.n ?? 0, page, limit, balanceIdr: tenant.balanceIdr })
 })
 
 resellerRoutes.get('/payouts', async (c) => {
@@ -1854,13 +2021,27 @@ resellerRoutes.patch('/certificate-template', async (c) => {
 
 resellerRoutes.get('/certificates', async (c) => {
   const tenant = tenantOf(c)
+  const page = Math.max(1, Number(c.req.query('page')) || 1)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
+  const q = c.req.query('q')?.trim().toLowerCase() || undefined
+  const filters = [eq(certificates.tenantId, tenant.id)]
+  if (q) {
+    filters.push(sql`(lower(${certificates.serial}) like ${`%${q}%`} or lower(${certificates.holderName}) like ${`%${q}%`})`)
+  }
+  const where = and(...filters)
+
+  const [countRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(certificates)
+    .where(where)
   const rows = await db
     .select()
     .from(certificates)
-    .where(eq(certificates.tenantId, tenant.id))
+    .where(where)
     .orderBy(desc(certificates.issuedAt))
-    .limit(200)
-  return c.json({ certificates: rows })
+    .limit(limit)
+    .offset((page - 1) * limit)
+  return c.json({ certificates: rows, total: countRow?.n ?? 0, page, limit })
 })
 
 resellerRoutes.post('/certificates/:id/revoke', async (c) => {
@@ -2035,18 +2216,36 @@ resellerRoutes.patch('/settings', async (c) => {
 
 resellerRoutes.get('/promo', async (c) => {
   const tenant = tenantOf(c)
+  const page = Math.max(1, Number(c.req.query('page')) || 1)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
+  const q = c.req.query('q')?.trim().toLowerCase() || undefined
+  const filters = [eq(promoCodes.tenantId, tenant.id)]
+  if (q) filters.push(sql`lower(${promoCodes.code}) like ${`%${q}%`}`)
+  const where = and(...filters)
+
+  const [countRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(promoCodes)
+    .where(where)
   const rows = await db
     .select()
     .from(promoCodes)
-    .where(eq(promoCodes.tenantId, tenant.id))
+    .where(where)
     .orderBy(desc(promoCodes.createdAt))
+    .limit(limit)
+    .offset((page - 1) * limit)
   const used = await db
     .select({ promoId: promoRedemptions.promoId, n: sql<number>`count(*)::int` })
     .from(promoRedemptions)
     .where(eq(promoRedemptions.tenantId, tenant.id))
     .groupBy(promoRedemptions.promoId)
   const usedMap = new Map(used.map((row) => [row.promoId, row.n]))
-  return c.json({ promos: rows.map((row) => ({ ...row, redemptionCount: usedMap.get(row.id) ?? 0 })) })
+  return c.json({
+    promos: rows.map((row) => ({ ...row, redemptionCount: usedMap.get(row.id) ?? 0 })),
+    total: countRow?.n ?? 0,
+    page,
+    limit,
+  })
 })
 
 resellerRoutes.post('/promo', async (c) => {

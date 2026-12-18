@@ -91,14 +91,31 @@ export async function createVoucherBatch(params: VoucherInput) {
   return { batchId, vouchers }
 }
 
-export async function listVouchers(tenantId: string) {
+export async function listVouchers(
+  tenantId: string,
+  opts: { page?: number; limit?: number; q?: string } = {},
+) {
+  const page = Math.max(1, opts?.page ?? 1)
+  const limit = Math.min(5000, Math.max(1, opts?.limit ?? 50))
+  const q = opts?.q?.trim().toLowerCase() || undefined
+  const filters = [eq(accessVouchers.tenantId, tenantId)]
+  if (q) filters.push(sql`(lower(${accessVouchers.code}) like ${`%${q}%`} or lower(${packages.name}) like ${`%${q}%`})`)
+  const where = and(...filters)
+
+  const [countRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(accessVouchers)
+    .innerJoin(packages, eq(packages.id, accessVouchers.packageId))
+    .where(where)
+
   const rows = await db
     .select({ voucher: accessVouchers, packageName: packages.name })
     .from(accessVouchers)
     .innerJoin(packages, eq(packages.id, accessVouchers.packageId))
-    .where(eq(accessVouchers.tenantId, tenantId))
+    .where(where)
     .orderBy(desc(accessVouchers.createdAt))
-    .limit(500)
+    .limit(limit)
+    .offset((page - 1) * limit)
 
   const redemptionRows = await db
     .select({ voucherId: voucherRedemptions.voucherId, n: sql<number>`count(*)::int` })
@@ -107,11 +124,16 @@ export async function listVouchers(tenantId: string) {
     .groupBy(voucherRedemptions.voucherId)
   const redemptionMap = new Map(redemptionRows.map((row) => [row.voucherId, row.n]))
 
-  return rows.map(({ voucher, packageName }) => ({
-    ...voucher,
-    packageName,
-    redemptionCount: redemptionMap.get(voucher.id) ?? 0,
-  }))
+  return {
+    vouchers: rows.map(({ voucher, packageName }) => ({
+      ...voucher,
+      packageName,
+      redemptionCount: redemptionMap.get(voucher.id) ?? 0,
+    })),
+    total: countRow?.n ?? 0,
+    page,
+    limit,
+  }
 }
 
 export type RedeemResult =

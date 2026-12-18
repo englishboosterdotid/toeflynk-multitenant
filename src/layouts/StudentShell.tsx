@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, Dumbbell, LayoutDashboard, LifeBuoy, ShieldCheck, Trophy } from 'lucide-react'
+import { BookOpen, Dumbbell, LayoutDashboard, LifeBuoy, RotateCcw, ShieldCheck, Trophy } from 'lucide-react'
 import { NavLink, Link } from 'react-router-dom'
 import { LanguageToggle } from '../components/LanguageToggle'
 import { NotificationBell } from '../components/NotificationBell'
@@ -78,6 +78,14 @@ export function StudentShell({
               }
             >
               <LifeBuoy size={15} /> Bantuan
+            </NavLink>
+            <NavLink
+              to={`/${slug}/app/refund`}
+              className={({ isActive }) =>
+                `flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${isActive ? 'bg-brand-50 text-brand-700' : 'text-ink-500 hover:bg-ink-50'}`
+              }
+            >
+              <RotateCcw size={15} /> Refund
             </NavLink>
           </nav>
 

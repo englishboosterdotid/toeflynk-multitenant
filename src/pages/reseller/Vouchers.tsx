@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, Download, Loader2, Plus, Ticket } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Select, Spinner } from '../../components/ui'
+import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Pager, Select, Spinner } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 import { ResellerLayout } from './ResellerLayout'
@@ -51,10 +51,26 @@ export default function ResellerVouchers() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState('')
+  const [page, setPage] = useState(1)
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search)
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [search])
 
   const vouchers = useQuery({
-    queryKey: ['reseller-vouchers', slug],
-    queryFn: () => api.get<{ vouchers: Voucher[] }>(`/api/t/${slug}/admin/vouchers`),
+    queryKey: ['reseller-vouchers', slug, page, debouncedSearch],
+    queryFn: () => {
+      const params = new URLSearchParams({ page: String(page), limit: '50' })
+      if (debouncedSearch) params.set('q', debouncedSearch)
+      return api.get<{ vouchers: Voucher[]; total: number; page: number; limit: number }>(
+        `/api/t/${slug}/admin/vouchers?${params}`,
+      )
+    },
   })
 
   const packages = useQuery({
@@ -128,6 +144,12 @@ export default function ResellerVouchers() {
           )}
         </p>
         <div className="flex items-center gap-2">
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={tr('Cari kode/paket…', 'Search code/package…')}
+            className="w-48"
+          />
           <a href={`/api/t/${slug}/admin/vouchers/export`} className="btn-ghost" download>
             <Download size={15} /> {tr('Ekspor CSV', 'Export CSV')}
           </a>
@@ -217,6 +239,13 @@ export default function ResellerVouchers() {
               ))}
             </tbody>
           </table>
+          <Pager
+            page={page}
+            total={vouchers.data?.total ?? 0}
+            limit={50}
+            onPage={setPage}
+            label={tr('voucher', 'vouchers')}
+          />
         </div>
       ) : vouchers.isLoading ? null : (
         <div className="mt-5">

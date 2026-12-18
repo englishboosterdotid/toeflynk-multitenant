@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Select, Spinner } from '../../components/ui'
+import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Pager, Select, Spinner } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { idr } from '../../lib/format'
 import { ResellerLayout } from './ResellerLayout'
@@ -40,10 +40,26 @@ export default function ResellerPromos() {
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState('')
+  const [page, setPage] = useState(1)
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search)
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [search])
 
   const promos = useQuery({
-    queryKey: ['reseller-promos', slug],
-    queryFn: () => api.get<{ promos: Promo[] }>(`/api/t/${slug}/admin/promo`),
+    queryKey: ['reseller-promos', slug, page, debouncedSearch],
+    queryFn: () => {
+      const params = new URLSearchParams({ page: String(page), limit: '50' })
+      if (debouncedSearch) params.set('q', debouncedSearch)
+      return api.get<{ promos: Promo[]; total: number; page: number; limit: number }>(
+        `/api/t/${slug}/admin/promo?${params}`,
+      )
+    },
   })
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['reseller-promos', slug] })
@@ -86,9 +102,12 @@ export default function ResellerPromos() {
         <p className="text-sm text-ink-500">
           Kode berlaku untuk tenant ini saja. Komisi dihitung setelah diskon.
         </p>
-        <Button onClick={() => { setError(''); setOpen(true) }}>
-          <Plus size={16} /> Buat kode
-        </Button>
+        <div className="flex items-center gap-2">
+          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari kode…" className="w-44" />
+          <Button onClick={() => { setError(''); setOpen(true) }}>
+            <Plus size={16} /> Buat kode
+          </Button>
+        </div>
       </div>
 
       {promos.isLoading ? <Spinner label="Memuat kode promo…" /> : null}
@@ -164,6 +183,7 @@ export default function ResellerPromos() {
               ))}
             </tbody>
           </table>
+          <Pager page={page} total={promos.data?.total ?? 0} limit={50} onPage={setPage} label="kode promo" />
         </div>
       ) : promos.isLoading ? null : (
         <div className="mt-5">

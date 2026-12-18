@@ -24,12 +24,14 @@ const CertificatePage = lazy(() => import('./pages/student/CertificatePage'))
 const StudentSupport = lazy(() => import('./pages/student/SupportPage'))
 const StudentLeaderboard = lazy(() => import('./pages/student/LeaderboardPage'))
 const PracticePage = lazy(() => import('./pages/student/PracticePage'))
+const StudentRefund = lazy(() => import('./pages/student/RefundPage'))
 const ResellerOverview = lazy(() => import('./pages/reseller/Overview'))
 const ResellerAnalytics = lazy(() => import('./pages/reseller/Analytics'))
 const ResellerExams = lazy(() => import('./pages/reseller/Exams'))
 const ResellerPackages = lazy(() => import('./pages/reseller/Packages'))
 const ResellerPromos = lazy(() => import('./pages/reseller/Promos'))
 const ResellerVouchers = lazy(() => import('./pages/reseller/Vouchers'))
+const ResellerRefunds = lazy(() => import('./pages/reseller/Refunds'))
 const ResellerAnnouncements = lazy(() => import('./pages/reseller/Announcements'))
 const ResellerTeam = lazy(() => import('./pages/reseller/Team'))
 const ResellerClasses = lazy(() => import('./pages/reseller/Classes'))
@@ -353,6 +355,14 @@ export default function App() {
             </RequireStudent>
           }
         />
+        <Route
+          path="/:slug/app/refund"
+          element={
+            <RequireStudent>
+              <StudentRefund />
+            </RequireStudent>
+          }
+        />
 
         <Route
           path="/:slug/admin"
@@ -447,6 +457,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerOrders />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/refund"
+          element={
+            <RequireStaff>
+              <ResellerRefunds />
             </RequireStaff>
           }
         />

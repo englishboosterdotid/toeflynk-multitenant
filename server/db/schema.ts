@@ -549,6 +549,28 @@ export const orders = pgTable(
   }),
 )
 
+/** Permintaan refund yang diajukan peserta; diproses oleh staf tenant. */
+export const refundRequests = pgTable(
+  'refund_requests',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    orderId: text('order_id').notNull(),
+    userId: text('user_id').notNull(),
+    reason: text('reason').notNull(),
+    status: text('status').$type<'pending' | 'approved' | 'rejected'>().notNull().default('pending'),
+    reviewNote: text('review_note'),
+    reviewedBy: text('reviewed_by'),
+    reviewedAt: ts('reviewed_at'),
+    createdAt: created,
+  },
+  (t) => ({
+    orderUniq: uniqueIndex('refund_requests_order_uniq').on(t.orderId),
+    tenantIdx: index('refund_requests_tenant_idx').on(t.tenantId, t.status, t.createdAt),
+    userIdx: index('refund_requests_user_idx').on(t.userId, t.createdAt),
+  }),
+)
+
 /**
  * Kode promo milik tenant. `value` = basis poin untuk tipe percent
  * (1500 = 15%), atau rupiah untuk tipe fixed.

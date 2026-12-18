@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Banknote, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Alert, Button, Field, Input, Modal, Spinner, Stat, StatusBadge } from '../../components/ui'
+import { Alert, Button, Field, Input, Modal, Pager, Spinner, Stat, StatusBadge } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { dateTime, idr } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
@@ -32,9 +32,16 @@ export default function ResellerLedger() {
   const { t } = useI18n()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
+  const [page, setPage] = useState(1)
   const [form, setForm] = useState({ amountIdr: 50000, bank: 'BCA', number: '', holder: '' })
 
-  const ledger = useQuery({ queryKey: ['reseller-ledger', slug], queryFn: () => api.get<{ ledger: LedgerRow[]; balanceIdr: number }>(`/api/t/${slug}/admin/ledger`) })
+  const ledger = useQuery({
+    queryKey: ['reseller-ledger', slug, page],
+    queryFn: () =>
+      api.get<{ ledger: LedgerRow[]; total: number; page: number; limit: number; balanceIdr: number }>(
+        `/api/t/${slug}/admin/ledger?page=${page}&limit=50`,
+      ),
+  })
   const payouts = useQuery({ queryKey: ['reseller-payouts', slug], queryFn: () => api.get<{ payouts: Payout[]; balanceIdr: number }>(`/api/t/${slug}/admin/payouts`) })
 
   const request = useMutation({
@@ -42,6 +49,7 @@ export default function ResellerLedger() {
     onSuccess: () => {
       setOpen(false)
       queryClient.invalidateQueries({ queryKey: ['reseller-payouts', slug] })
+      queryClient.invalidateQueries({ queryKey: ['reseller-ledger', slug] })
     },
   })
 
@@ -107,6 +115,7 @@ export default function ResellerLedger() {
                 ) : null}
               </tbody>
             </table>
+            <Pager page={page} total={ledger.data?.total ?? 0} limit={50} onPage={setPage} label="transaksi" />
           </div>
         </div>
       </div>
