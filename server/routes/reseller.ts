@@ -70,6 +70,7 @@ import { findOrCreateStudent, grantEntitlement, normalizeStudentEmail } from '..
 import { importStudentsCsv, studentImportTemplateCsv } from '../services/student-import'
 import { createVoucherBatch, listVouchers } from '../services/vouchers'
 import { normalizeAccessToken } from '../services/exam-access'
+import { createAnnouncement, listAnnouncements } from '../services/announcements'
 import { loadTenantResults, resultsCsv, summarizeResults } from '../services/results-export'
 import { expireSubscriptionOrders, reconcileSubscriptionOrder } from '../services/subscriptions'
 import { setTenantTier } from '../services/tiers'
@@ -451,6 +452,39 @@ resellerRoutes.post('/students/:id/entitlements', async (c) => {
   }
 
   return c.json({ entitlement }, 201)
+})
+
+/* ---------------------------- pengumuman ---------------------------- */
+
+resellerRoutes.use(
+  '/announcements',
+  rateLimit({ kind: 'STRICT', scope: 'tenant:announcements', methods: ['POST'] }),
+)
+
+resellerRoutes.get('/announcements', async (c) => {
+  const tenant = tenantOf(c)
+  return c.json({ announcements: await listAnnouncements(tenant.id) })
+})
+
+resellerRoutes.post('/announcements', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  const body = z
+    .object({
+      title: z.string().min(2).max(120),
+      body: z.string().min(2).max(5000),
+      email: z.boolean().optional(),
+    })
+    .parse(await c.req.json())
+
+  const result = await createAnnouncement({
+    tenantId: tenant.id,
+    title: body.title,
+    body: body.body,
+    sendEmail: body.email,
+    actorId: actor.id,
+  })
+  return c.json(result, 201)
 })
 
 /* --------------------------- impor peserta -------------------------- */

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, LayoutDashboard, LifeBuoy, Trophy } from 'lucide-react'
+import { BookOpen, LayoutDashboard, LifeBuoy, ShieldCheck, Trophy } from 'lucide-react'
 import { NavLink, Link } from 'react-router-dom'
 import { LanguageToggle } from '../components/LanguageToggle'
 import { NotificationBell } from '../components/NotificationBell'
@@ -82,6 +82,9 @@ export function StudentShell({
               </span>
               <span className="max-w-28 truncate text-xs font-semibold text-ink-600">{user?.name}</span>
             </div>
+            <Link to="/keamanan" title="Keamanan akun" className="rounded-lg p-1.5 text-ink-400 hover:bg-ink-50 hover:text-ink-700">
+              <ShieldCheck size={15} />
+            </Link>
             <button onClick={logout} className="text-xs font-semibold text-ink-400 hover:text-ink-700">
               {t('common.logout')}
             </button>

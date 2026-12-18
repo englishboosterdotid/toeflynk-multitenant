@@ -230,6 +230,11 @@ export default function ResellerIntegrations() {
             <h3 className="text-sm font-bold text-ink-900">Webhook</h3>
             <p className="mt-1 text-xs">Event: {EVENTS.join(', ')}. Header <code>X-Toeflynk-Signature</code> berisi HMAC-SHA256 dari <code>timestamp.body</code> dengan secret endpoint.</p>
           </div>
+          <div className="border-t border-ink-100 pt-3">
+            <a href="/docs/api" target="_blank" rel="noreferrer" className="text-xs font-semibold text-brand-600 hover:underline">
+              Buka dokumentasi API &amp; webhook lengkap (contoh kode, signature, rate limit) ↗
+            </a>
+          </div>
         </section>
       ) : null}
 

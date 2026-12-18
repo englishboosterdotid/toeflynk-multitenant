@@ -1,5 +1,6 @@
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNull, ne } from 'drizzle-orm'
 import { Hono } from 'hono'
+import { deleteCookie, getCookie } from 'hono/cookie'
 import { z } from 'zod'
 import { validateSlug } from '../../shared/constants'
 import { defaultSiteDocument } from '../../shared/blocks'
@@ -7,6 +8,7 @@ import { config } from '../config'
 import { db } from '../db/client'
 import {
   passwordResets,
+  sessions,
   siteDocuments,
   tenantMembers,
   tenants,
@@ -15,7 +17,14 @@ import {
 import { sha256 } from '../lib/crypto'
 import { newId, newToken } from '../lib/ids'
 import { hashPassword, verifyPassword } from '../lib/password'
-import { createSession, destroySession } from '../lib/session'
+import { SESSION_COOKIE, createSession, destroySession } from '../lib/session'
+import {
+  generateTotpSecret,
+  signTwoFactorChallenge,
+  totpUri,
+  verifyTotp,
+  verifyTwoFactorChallenge,
+} from '../lib/two-factor'
 import { emailIdentity, rateLimit, requestIp, resetRateLimit } from '../middleware/rate-limit'
 import { queueMail, resetPasswordMail, welcomeMail } from '../services/mail'
 import type { AppEnv } from '../middleware/auth'
@@ -25,6 +34,7 @@ export const authRoutes = new Hono<AppEnv>()
 // Brute-force and email-enumeration guards. Applied per-path so each counter
 // has its own budget; both IP and submitted email are counted.
 authRoutes.use('/login', rateLimit({ kind: 'AUTH', scope: 'auth:login', identity: emailIdentity }))
+authRoutes.use('/login/2fa', rateLimit({ kind: 'AUTH', scope: 'auth:login2fa' }))
 authRoutes.use('/register', rateLimit({ kind: 'AUTH', scope: 'auth:register', identity: emailIdentity }))
 authRoutes.use('/password/forgot', rateLimit({ kind: 'AUTH', scope: 'auth:forgot', identity: emailIdentity }))
 authRoutes.use('/password/reset', rateLimit({ kind: 'AUTH', scope: 'auth:reset' }))
@@ -154,6 +164,19 @@ authRoutes.post('/login', async (c) => {
   }
   if (user.status !== 'active') return c.json({ error: 'Akun tidak aktif' }, 403)
 
+  // Bila 2FA aktif, jangan buat sesi dulu — minta kode TOTP lewat token tantangan.
+  if (user.twoFactorEnabled && user.twoFactorSecret) {
+    return c.json({
+      ok: false,
+      twoFactorRequired: true,
+      challengeToken: signTwoFactorChallenge(user.id, config.sessionSecret),
+    })
+  }
+
+  return finishLogin(c, user)
+})
+
+async function finishLogin(c: any, user: typeof users.$inferSelect) {
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id))
   await createSession(c, user.id)
 
@@ -172,6 +195,26 @@ authRoutes.post('/login', async (c) => {
     user: { id: user.id, name: user.name, email: user.email, isSuperadmin: user.isSuperadmin },
     memberships,
   })
+}
+
+authRoutes.post('/login/2fa', async (c) => {
+  const body = z
+    .object({ challengeToken: z.string().min(20).max(1000), code: z.string().min(4).max(12) })
+    .parse(await c.req.json())
+
+  const challenge = verifyTwoFactorChallenge(body.challengeToken, config.sessionSecret)
+  if (!challenge.ok) return c.json({ error: 'Sesi verifikasi kedaluwarsa. Silakan masuk kembali.' }, 401)
+
+  const [user] = await db.select().from(users).where(eq(users.id, challenge.userId)).limit(1)
+  if (!user || user.status !== 'active' || !user.twoFactorEnabled || !user.twoFactorSecret) {
+    return c.json({ error: 'Verifikasi dua langkah tidak tersedia untuk akun ini' }, 400)
+  }
+  if (!verifyTotp(user.twoFactorSecret, body.code)) {
+    return c.json({ error: 'Kode verifikasi tidak valid' }, 401)
+  }
+
+  resetRateLimit('auth:login2fa', `ip:${requestIp(c)}`)
+  return finishLogin(c, user)
 })
 
 authRoutes.post('/logout', async (c) => {
@@ -202,6 +245,7 @@ authRoutes.get('/me', async (c) => {
       locale: user.locale,
       isSuperadmin: user.isSuperadmin,
       avatarUrl: user.avatarUrl,
+      twoFactorEnabled: user.twoFactorEnabled,
     },
     memberships,
   })
@@ -215,6 +259,127 @@ authRoutes.patch('/me', async (c) => {
     .parse(await c.req.json())
   await db.update(users).set(body).where(eq(users.id, user.id))
   return c.json({ ok: true })
+})
+
+/* --------------------------- 2FA (TOTP) ---------------------------- */
+
+authRoutes.post('/2fa/setup', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'Silakan masuk terlebih dahulu' }, 401)
+  if (user.twoFactorEnabled) return c.json({ error: 'Verifikasi dua langkah sudah aktif' }, 409)
+
+  const secret = generateTotpSecret()
+  await db.update(users).set({ twoFactorSecret: secret }).where(eq(users.id, user.id))
+  return c.json({
+    secret,
+    otpauthUrl: totpUri({ secret, email: user.email }),
+    issuer: 'Toeflynk',
+  })
+})
+
+authRoutes.post('/2fa/enable', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'Silakan masuk terlebih dahulu' }, 401)
+  const body = z.object({ code: z.string().min(4).max(12) }).parse(await c.req.json())
+
+  const [row] = await db.select().from(users).where(eq(users.id, user.id)).limit(1)
+  if (!row?.twoFactorSecret) return c.json({ error: 'Jalankan penyiapan 2FA terlebih dahulu' }, 400)
+  if (row.twoFactorEnabled) return c.json({ error: 'Verifikasi dua langkah sudah aktif' }, 409)
+  if (!verifyTotp(row.twoFactorSecret, body.code)) return c.json({ error: 'Kode verifikasi tidak valid' }, 400)
+
+  await db.update(users).set({ twoFactorEnabled: true }).where(eq(users.id, user.id))
+  return c.json({ ok: true })
+})
+
+authRoutes.post('/2fa/disable', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'Silakan masuk terlebih dahulu' }, 401)
+  const body = z
+    .object({ password: z.string().min(1), code: z.string().max(12).optional() })
+    .parse(await c.req.json())
+
+  const [row] = await db.select().from(users).where(eq(users.id, user.id)).limit(1)
+  if (!row) return c.json({ error: 'Akun tidak ditemukan' }, 404)
+  if (!(await verifyPassword(body.password, row.passwordHash))) {
+    return c.json({ error: 'Kata sandi salah' }, 401)
+  }
+  if (row.twoFactorEnabled && row.twoFactorSecret) {
+    if (!body.code || !verifyTotp(row.twoFactorSecret, body.code)) {
+      return c.json({ error: 'Kode verifikasi tidak valid' }, 400)
+    }
+  }
+
+  await db.update(users).set({ twoFactorEnabled: false, twoFactorSecret: null }).where(eq(users.id, user.id))
+  return c.json({ ok: true })
+})
+
+/* --------------------------- sesi aktif ---------------------------- */
+
+function currentSessionHash(c: any) {
+  const token = getCookie(c, SESSION_COOKIE)
+  return token ? sha256(token) : null
+}
+
+authRoutes.get('/sessions', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'Silakan masuk terlebih dahulu' }, 401)
+  const currentHash = currentSessionHash(c)
+  const rows = await db
+    .select({
+      id: sessions.id,
+      ip: sessions.ip,
+      userAgent: sessions.userAgent,
+      createdAt: sessions.createdAt,
+      expiresAt: sessions.expiresAt,
+      tokenHash: sessions.tokenHash,
+    })
+    .from(sessions)
+    .where(eq(sessions.userId, user.id))
+    .orderBy(desc(sessions.createdAt))
+    .limit(50)
+
+  return c.json({
+    sessions: rows.map((row) => ({
+      id: row.id,
+      ip: row.ip,
+      userAgent: row.userAgent,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      current: currentHash !== null && row.tokenHash === currentHash,
+    })),
+  })
+})
+
+authRoutes.delete('/sessions/:id', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'Silakan masuk terlebih dahulu' }, 401)
+  const currentHash = currentSessionHash(c)
+  const [row] = await db
+    .select({ id: sessions.id, tokenHash: sessions.tokenHash })
+    .from(sessions)
+    .where(and(eq(sessions.id, c.req.param('id')), eq(sessions.userId, user.id)))
+    .limit(1)
+  if (!row) return c.json({ error: 'Sesi tidak ditemukan' }, 404)
+
+  await db.delete(sessions).where(and(eq(sessions.id, row.id), eq(sessions.userId, user.id)))
+  const isCurrent = currentHash !== null && row.tokenHash === currentHash
+  if (isCurrent) deleteCookie(c, SESSION_COOKIE, { path: '/' })
+  return c.json({ ok: true, current: isCurrent })
+})
+
+authRoutes.post('/sessions/revoke-others', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'Silakan masuk terlebih dahulu' }, 401)
+  const currentHash = currentSessionHash(c)
+  const rows = await db
+    .delete(sessions)
+    .where(
+      currentHash
+        ? and(eq(sessions.userId, user.id), ne(sessions.tokenHash, currentHash))
+        : eq(sessions.userId, user.id),
+    )
+    .returning({ id: sessions.id })
+  return c.json({ ok: true, revoked: rows.length })
 })
 
 authRoutes.post('/password/forgot', async (c) => {

@@ -39,6 +39,9 @@ export const users = pgTable(
     status: text('status').notNull().default('active'),
     avatarUrl: text('avatar_url'),
     lastLoginAt: ts('last_login_at'),
+    /** Rahasia TOTP (base32). Aktif hanya bila `twoFactorEnabled` true. */
+    twoFactorSecret: text('two_factor_secret'),
+    twoFactorEnabled: boolean('two_factor_enabled').notNull().default(false),
     createdAt: created,
   },
   (t) => ({
@@ -1054,6 +1057,27 @@ export const supportMessages = pgTable(
   },
   (t) => ({
     ticketIdx: index('support_messages_ticket_idx').on(t.ticketId, t.createdAt),
+  }),
+)
+
+/**
+ * Pengumuman tenant ke seluruh siswa. Disimpan sebagai riwayat; pengiriman
+ * in-app memakai tabel `notifications`, email opsional lewat outbox `mail_log`.
+ */
+export const announcements = pgTable(
+  'announcements',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    recipients: integer('recipients').notNull().default(0),
+    emailsQueued: integer('emails_queued').notNull().default(0),
+    createdBy: text('created_by'),
+    createdAt: created,
+  },
+  (t) => ({
+    tenantIdx: index('announcements_tenant_idx').on(t.tenantId, t.createdAt),
   }),
 )
 

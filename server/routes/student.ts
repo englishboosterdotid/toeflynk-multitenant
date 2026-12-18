@@ -45,6 +45,7 @@ import { levelFor } from '../services/conversion'
 import { notifyTenantStaff } from '../services/notifications'
 import { redeemVoucher } from '../services/vouchers'
 import { checkExamAccess } from '../services/exam-access'
+import { triggerWebhooks } from '../services/webhooks-out'
 import { VIOLATION_LABEL, isMajorViolation, resolveExamPolicy } from '../../shared/types'
 
 export const studentRoutes = new Hono<AppEnv>()
@@ -400,6 +401,7 @@ studentRoutes.patch('/attempts/:id/answers', async (c) => {
 })
 
 studentRoutes.post('/attempts/:id/violations', async (c) => {
+  const tenant = c.get('tenant')!
   const attempt = await ownedAttempt(c.req.param('id'), c)
   if (!attempt) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
 
@@ -463,6 +465,14 @@ studentRoutes.post('/attempts/:id/violations', async (c) => {
     .where(eq(attempts.id, attempt.id))
 
   if (flagged) {
+    void triggerWebhooks(tenant.id, 'attempt.flagged', {
+      attemptId: attempt.id,
+      examId: attempt.examId,
+      userId: attempt.userId,
+      majors,
+      minors,
+      integrityScore: integrity,
+    }).catch(() => {})
     await finalizeAttempt(attempt.id)
     return c.json({ integrityScore: integrity, flagged: true, autoSubmitted: true, majors, minors, maxViolations })
   }

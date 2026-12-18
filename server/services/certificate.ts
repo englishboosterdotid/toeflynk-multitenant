@@ -5,6 +5,7 @@ import { attempts, certificates, exams, tenants, users } from '../db/schema'
 import { hmac, sha256 } from '../lib/crypto'
 import { newCode, newId } from '../lib/ids'
 import { certificateMail, queueMail } from './mail'
+import { triggerWebhooks } from './webhooks-out'
 import type { ExamType } from '../../shared/types'
 
 export interface CertificatePayload {
@@ -113,6 +114,16 @@ export async function issueCertificate(attemptId: string) {
     }),
     { tenantId: row.tenant.id },
   )
+
+  void triggerWebhooks(row.tenant.id, 'certificate.issued', {
+    certificateId: created.id,
+    serial: created.serial,
+    attemptId,
+    holderName: created.holderName,
+    examTitle: created.examTitle,
+    scoreLabel,
+    verifyUrl: `${config.publicBaseUrl}/v/${verifyCode}`,
+  }).catch(() => {})
 
   return created
 }

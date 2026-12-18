@@ -529,6 +529,34 @@ export function accessGrantedMail(params: {
   }
 }
 
+/** Pengumuman tenant ke siswa (opsional email saat membuat pengumuman). */
+export function announcementMail(params: {
+  to: string
+  name: string
+  brand: string
+  brandColor?: string
+  title: string
+  body: string
+  url: string
+}) {
+  const safeBody = escapeHtml(params.body.trim()).replace(/\n/g, '<br />')
+  return {
+    to: params.to,
+    subject: `${params.title} — ${params.brand}`,
+    html: layout({
+      brand: params.brand,
+      brandColor: params.brandColor,
+      heading: params.title,
+      intro: `Halo ${params.name},`,
+      bodyHtml: `<div style="margin-top:4px;padding:14px 16px;border-left:3px solid ${escapeHtml(params.brandColor ?? '#4338ca')};background:#f8fafc;border-radius:0 10px 10px 0;font-size:13px;line-height:1.6;color:#334155">${safeBody}</div>`,
+      ctaLabel: 'Buka dasbor',
+      ctaHref: params.url,
+      footnote: 'Pengumuman ini dikirim oleh pengelola layanan Anda.',
+    }),
+    text: `Halo ${params.name},\n\n${params.title}\n\n${params.body.trim()}\n\n${params.url}`,
+  }
+}
+
 export function certificateMail(params: {
   to: string
   name: string

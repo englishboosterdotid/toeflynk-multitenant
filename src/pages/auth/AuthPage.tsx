@@ -29,6 +29,8 @@ export default function AuthPage({
   })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [challengeToken, setChallengeToken] = useState('')
+  const [code, setCode] = useState('')
 
   const { data: tenantInfo } = useQuery({
     queryKey: ['public-tenant', tenantSlug],
@@ -56,7 +58,15 @@ export default function AuthPage({
     setBusy(true)
     try {
       if (mode === 'login') {
-        await api.post('/api/auth/login', { email: form.email, password: form.password })
+        const res = await api.post<{ twoFactorRequired?: boolean; challengeToken?: string }>('/api/auth/login', {
+          email: form.email,
+          password: form.password,
+        })
+        if (res?.twoFactorRequired && res.challengeToken) {
+          setChallengeToken(res.challengeToken)
+          setCode('')
+          return
+        }
       } else if (role === 'reseller') {
         await api.post('/api/auth/register', {
           mode: 'reseller',
@@ -78,6 +88,20 @@ export default function AuthPage({
       await goAfterAuth()
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Terjadi kesalahan')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitTwoFactor = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      await api.post('/api/auth/login/2fa', { challengeToken, code: code.trim() })
+      await goAfterAuth()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Kode verifikasi tidak valid')
     } finally {
       setBusy(false)
     }
@@ -121,11 +145,50 @@ export default function AuthPage({
             <Link to="/" className="text-sm font-semibold text-ink-500">← Toeflynk</Link>
           </div>
 
-          <h2 className="text-2xl font-extrabold">{mode === 'login' ? t('auth.loginTitle') : t('auth.registerTitle')}</h2>
+          <h2 className="text-2xl font-extrabold">
+            {challengeToken ? 'Verifikasi dua langkah' : mode === 'login' ? t('auth.loginTitle') : t('auth.registerTitle')}
+          </h2>
           <p className="mt-1 text-sm text-ink-500">
-            {mode === 'login' ? t('auth.loginSubtitle') : t('auth.registerSubtitle')}
+            {challengeToken
+              ? 'Masukkan kode 6 digit dari aplikasi autentikator Anda.'
+              : mode === 'login'
+                ? t('auth.loginSubtitle')
+                : t('auth.registerSubtitle')}
           </p>
 
+          {challengeToken ? (
+            <form onSubmit={submitTwoFactor} className="mt-7 space-y-4">
+              <Field label="Kode verifikasi" hint="Contoh: 123456">
+                <Input
+                  required
+                  autoFocus
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={8}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/[^\d]/g, ''))}
+                  placeholder="••••••"
+                  className="text-center font-mono text-lg tracking-[0.4em]"
+                />
+              </Field>
+              {error ? <Alert tone="error">{error}</Alert> : null}
+              <Button type="submit" disabled={busy || code.length < 6} className="w-full">
+                {busy ? t('common.loading') : 'Verifikasi'}
+                <ArrowRight size={16} />
+              </Button>
+              <button
+                type="button"
+                className="w-full text-center text-xs font-semibold text-ink-500 hover:text-ink-800"
+                onClick={() => {
+                  setChallengeToken('')
+                  setCode('')
+                  setError('')
+                }}
+              >
+                ← Kembali ke halaman masuk
+              </button>
+            </form>
+          ) : (
           <form onSubmit={submit} className="mt-7 space-y-4">
             {mode === 'register' ? (
               <>
@@ -200,6 +263,7 @@ export default function AuthPage({
               <ArrowRight size={16} />
             </Button>
           </form>
+          )}
 
           <div className="mt-5 flex items-center justify-between text-sm">
             <span className="text-ink-500">{mode === 'login' ? t('auth.noAccount') : t('auth.alreadyHave')}</span>

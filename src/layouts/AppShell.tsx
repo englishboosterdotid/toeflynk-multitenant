@@ -1,4 +1,4 @@
-import { LogOut, Menu, X } from 'lucide-react'
+import { LogOut, Menu, ShieldCheck, X } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, Link } from 'react-router-dom'
 import { twMerge } from 'tailwind-merge'
@@ -87,6 +87,9 @@ export function AppShell({
             <p className="truncate text-xs font-semibold text-white">{user?.name}</p>
             <p className="truncate text-[11px] text-white/50">{user?.email}</p>
           </div>
+          <Link to="/keamanan" title="Keamanan akun" className="rounded-lg p-1.5 text-white/60 hover:bg-white/10 hover:text-white">
+            <ShieldCheck size={15} />
+          </Link>
           <button onClick={logout} title={t('common.logout')} className="rounded-lg p-1.5 text-white/60 hover:bg-white/10 hover:text-white">
             <LogOut size={15} />
           </button>

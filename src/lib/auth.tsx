@@ -9,6 +9,7 @@ export interface SessionUser {
   locale: string
   isSuperadmin: boolean
   avatarUrl?: string | null
+  twoFactorEnabled?: boolean
 }
 
 export interface Membership {

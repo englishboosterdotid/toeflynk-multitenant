@@ -6,6 +6,8 @@ import { useI18n } from './lib/i18n'
 
 import AuthPage from './pages/auth/AuthPage'
 import { ForgotPassword, ResetPassword } from './pages/auth/PasswordPages'
+import SecurityPage from './pages/auth/SecurityPage'
+import ApiDocs from './pages/platform/ApiDocs'
 import Landing from './pages/platform/Landing'
 import TenantSite from './pages/public/TenantSite'
 import CheckoutPage from './pages/public/CheckoutPage'
@@ -24,6 +26,7 @@ import ResellerExams from './pages/reseller/Exams'
 import ResellerPackages from './pages/reseller/Packages'
 import ResellerPromos from './pages/reseller/Promos'
 import ResellerVouchers from './pages/reseller/Vouchers'
+import ResellerAnnouncements from './pages/reseller/Announcements'
 import ResellerAffiliates from './pages/reseller/Affiliates'
 import ResellerIntegrations from './pages/reseller/Integrations'
 import ResellerSupport from './pages/reseller/Support'
@@ -87,6 +90,13 @@ function RequireStudent({ children }: { children: ReactNode }) {
   return <Navigate to={`/${slug}/masuk`} replace />
 }
 
+function RequireUser({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth()
+  if (loading) return <FullPageSpinner />
+  if (!user) return <LoginRedirect />
+  return <>{children}</>
+}
+
 function RequireSuperadmin({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
   if (loading) return <FullPageSpinner />
@@ -145,6 +155,15 @@ export default function App() {
         <Route path="/register" element={<AuthPage mode="register" />} />
         <Route path="/forgot" element={<ForgotPassword />} />
         <Route path="/reset" element={<ResetPassword />} />
+        <Route path="/docs/api" element={<ApiDocs />} />
+        <Route
+          path="/keamanan"
+          element={
+            <RequireUser>
+              <SecurityPage />
+            </RequireUser>
+          }
+        />
 
         {/* platform superadmin */}
         <Route
@@ -353,6 +372,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerVouchers />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/pengumuman"
+          element={
+            <RequireStaff>
+              <ResellerAnnouncements />
             </RequireStaff>
           }
         />
