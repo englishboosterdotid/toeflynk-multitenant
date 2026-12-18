@@ -23,6 +23,7 @@ import {
   templateSections,
   tenants,
   users,
+  webhookEvents,
 } from '../db/schema'
 import { newId } from '../lib/ids'
 import { buildKey, putObject, validateUpload } from '../lib/storage'
@@ -134,6 +135,53 @@ superRoutes.post('/mail/:id/retry', async (c) => {
 })
 
 /* ------------------------------ tenant ------------------------------ */
+
+/* ---------------------- webhook pembayaran ------------------------- */
+
+superRoutes.get('/webhooks', async (c) => {
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 100))
+  const filter = c.req.query('filter') || 'all'
+  const rows = await db
+    .select()
+    .from(webhookEvents)
+    .orderBy(desc(webhookEvents.createdAt))
+    .limit(limit)
+
+  const events = rows.map((row) => {
+    const payload = (row.payloadJson ?? {}) as Record<string, any>
+    return {
+      id: row.id,
+      provider: row.provider,
+      eventId: row.eventId,
+      orderRef: payload.order_id ?? payload.external_id ?? payload.event_id ?? null,
+      transactionStatus: payload.transaction_status ?? payload.status ?? null,
+      statusCode: payload.status_code ?? null,
+      grossAmount: payload.gross_amount ?? payload.amount ?? null,
+      result: row.result,
+      processedAt: row.processedAt,
+      createdAt: row.createdAt,
+    }
+  })
+
+  const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000)
+  const summary = {
+    total24h: rows.filter((row) => row.createdAt >= dayAgo).length,
+    processed: rows.filter((row) => row.result && !row.result.startsWith('ignored')).length,
+    ignored: rows.filter((row) => row.result?.startsWith('ignored')).length,
+    unprocessed: rows.filter((row) => !row.processedAt).length,
+  }
+
+  const filtered =
+    filter === 'all'
+      ? events
+      : filter === 'ignored'
+        ? events.filter((row) => row.result?.startsWith('ignored'))
+        : filter === 'unprocessed'
+          ? events.filter((row) => !row.processedAt)
+          : events.filter((row) => row.result === filter)
+
+  return c.json({ events: filtered, summary })
+})
 
 superRoutes.get('/tenants', async (c) => {
   const rows = await db

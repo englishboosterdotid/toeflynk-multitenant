@@ -745,6 +745,8 @@ export const webhookEvents = pgTable(
     provider: text('provider').notNull(),
     eventId: text('event_id').notNull(),
     payloadJson: jsonb('payload_json').$type<Record<string, any>>(),
+    /** Hasil pemrosesan: paid/pending/failed/reversed atau ignored:<alasan>. */
+    result: text('result'),
     processedAt: ts('processed_at'),
     createdAt: created,
   },
@@ -1061,6 +1063,74 @@ export const supportMessages = pgTable(
   },
   (t) => ({
     ticketIdx: index('support_messages_ticket_idx').on(t.ticketId, t.createdAt),
+  }),
+)
+
+/**
+ * Kelas/kelompok peserta milik tenant. Anggota kelas bisa dibatasi ujiannya
+ * lewat `class_exams`, dan laporan/ekspor bisa difilter per kelas.
+ */
+export const classes = pgTable(
+  'classes',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    name: text('name').notNull(),
+    description: text('description'),
+    createdAt: created,
+  },
+  (t) => ({
+    tenantIdx: index('classes_tenant_idx').on(t.tenantId, t.createdAt),
+  }),
+)
+
+export const classMembers = pgTable(
+  'class_members',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    classId: text('class_id').notNull(),
+    userId: text('user_id').notNull(),
+    createdAt: created,
+  },
+  (t) => ({
+    uniq: uniqueIndex('class_members_uniq').on(t.classId, t.userId),
+    classIdx: index('class_members_class_idx').on(t.classId),
+    userIdx: index('class_members_user_idx').on(t.userId),
+  }),
+)
+
+export const classExams = pgTable(
+  'class_exams',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    classId: text('class_id').notNull(),
+    examId: text('exam_id').notNull(),
+    createdAt: created,
+  },
+  (t) => ({
+    uniq: uniqueIndex('class_exams_uniq').on(t.classId, t.examId),
+    examIdx: index('class_exams_exam_idx').on(t.tenantId, t.examId),
+  }),
+)
+
+/** Langganan Web Push perangkat pengguna (PWA). */
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    tenantId: text('tenant_id'),
+    endpoint: text('endpoint').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    userAgent: text('user_agent'),
+    createdAt: created,
+  },
+  (t) => ({
+    endpointIdx: uniqueIndex('push_subscriptions_endpoint_idx').on(t.endpoint),
+    userIdx: index('push_subscriptions_user_idx').on(t.userId),
   }),
 )
 

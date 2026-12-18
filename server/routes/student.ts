@@ -11,7 +11,10 @@ import {
   attemptViolations,
   attemptEvents,
   certificates,
+  classExams,
+  classMembers,
   notifications,
+  partFamilies,
   supportMessages,
   supportTickets,
   entitlements,
@@ -24,9 +27,11 @@ import {
   scoringProfiles,
   templateSections,
   tenants,
+  uploads,
 } from '../db/schema'
 import { hmac, sha256 } from '../lib/crypto'
 import { newId } from '../lib/ids'
+import { buildKey, putObject, validateUpload } from '../lib/storage'
 import type { AppEnv } from '../middleware/auth'
 import { requireTenantMember } from '../middleware/auth'
 import { rateLimit } from '../middleware/rate-limit'
@@ -66,8 +71,145 @@ studentRoutes.use('/attempts/:id/submit', rateLimit({ kind: 'STRICT', scope: 'st
 // hide anything, so it gets the general allowance rather than the strict one.
 studentRoutes.use('/results/:id/review', rateLimit({ kind: 'DEFAULT', scope: 'student:review' }))
 studentRoutes.use('/vouchers/redeem', rateLimit({ kind: 'STRICT', scope: 'student:voucher' }))
+studentRoutes.use('/practice/answer', rateLimit({ kind: 'DEFAULT', scope: 'student:practice' }))
+studentRoutes.use('/uploads', rateLimit({ kind: 'STRICT', scope: 'student:uploads', methods: ['POST'] }))
 
 const GRACE_MS = 30_000
+
+/* ----------------------- unggah audio speaking ----------------------- */
+
+studentRoutes.post('/uploads', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  const body = await c.req.parseBody()
+  const file = body.file
+  if (!(file instanceof File)) return c.json({ error: 'File tidak ditemukan' }, 400)
+  if (!file.type.startsWith('audio/')) {
+    return c.json({ error: 'Hanya berkas audio yang diizinkan untuk jawaban speaking.' }, 422)
+  }
+  const invalid = validateUpload(file.type, file.size)
+  if (invalid) return c.json({ error: invalid }, 422)
+
+  const key = buildKey(tenant.id, file.type, file.name)
+  const stored = await putObject({
+    key,
+    body: await file.arrayBuffer(),
+    mime: file.type,
+    size: file.size,
+  })
+  await db.insert(uploads).values({
+    id: newId('upl'),
+    tenantId: tenant.id,
+    provider: stored.provider,
+    bucket: stored.bucket,
+    key: stored.key,
+    url: stored.url,
+    mime: stored.mime,
+    size: stored.size,
+    uploadedBy: user.id,
+  })
+  return c.json({ url: stored.url, key: stored.key, provider: stored.provider }, 201)
+})
+
+/* --------------------------- mode latihan --------------------------- */
+
+async function hasActiveEntitlement(tenantId: string, userId: string) {
+  const [row] = await db
+    .select({ id: entitlements.id })
+    .from(entitlements)
+    .where(
+      and(
+        eq(entitlements.tenantId, tenantId),
+        eq(entitlements.userId, userId),
+        eq(entitlements.status, 'active'),
+        gt(entitlements.expiresAt, new Date()),
+      ),
+    )
+    .limit(1)
+  return Boolean(row)
+}
+
+studentRoutes.get('/practice/sets', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  if (!(await hasActiveEntitlement(tenant.id, user.id))) {
+    return c.json({ error: 'Mode latihan tersedia setelah Anda memiliki paket aktif.' }, 403)
+  }
+  const rows = await db
+    .select({
+      id: partFamilies.id,
+      code: partFamilies.code,
+      name: partFamilies.name,
+      skill: partFamilies.skill,
+      examType: partFamilies.examType,
+      questionCount: sql<number>`count(${questionBank.id}) filter (where ${questionBank.status} = 'active')::int`,
+    })
+    .from(partFamilies)
+    .leftJoin(questionBank, eq(questionBank.familyId, partFamilies.id))
+    .groupBy(partFamilies.id, partFamilies.code, partFamilies.name, partFamilies.skill, partFamilies.examType)
+    .orderBy(asc(partFamilies.examType), asc(partFamilies.skill), asc(partFamilies.code))
+  return c.json({ sets: rows.filter((row) => row.questionCount > 0) })
+})
+
+studentRoutes.get('/practice/questions', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  if (!(await hasActiveEntitlement(tenant.id, user.id))) {
+    return c.json({ error: 'Mode latihan tersedia setelah Anda memiliki paket aktif.' }, 403)
+  }
+  const familyId = c.req.query('familyId') ?? ''
+  if (!familyId) return c.json({ error: 'familyId wajib diisi' }, 400)
+  const limit = Math.min(20, Math.max(5, Number(c.req.query('limit')) || 10))
+  const [family] = await db.select().from(partFamilies).where(eq(partFamilies.id, familyId)).limit(1)
+  if (!family) return c.json({ error: 'Set latihan tidak ditemukan' }, 404)
+
+  const rows = await db
+    .select()
+    .from(questionBank)
+    .where(and(eq(questionBank.familyId, familyId), eq(questionBank.status, 'active')))
+    .orderBy(sql`random()`)
+    .limit(limit)
+  return c.json({
+    family: { id: family.id, code: family.code, name: family.name, skill: family.skill, examType: family.examType },
+    questions: rows.map((q) => ({
+      id: q.id,
+      type: q.type,
+      stem: q.stem,
+      options: q.optionsJson,
+      audioUrl: q.audioUrl,
+      imageUrl: q.imageUrl,
+      difficulty: q.difficulty,
+    })),
+  })
+})
+
+studentRoutes.post('/practice/answer', async (c) => {
+  const tenant = c.get('tenant')!
+  const user = c.get('user')!
+  if (!(await hasActiveEntitlement(tenant.id, user.id))) {
+    return c.json({ error: 'Mode latihan tersedia setelah Anda memiliki paket aktif.' }, 403)
+  }
+  const body = z
+    .object({ questionId: z.string().min(3), selected: z.array(z.string().max(8)).max(8) })
+    .parse(await c.req.json())
+  const [q] = await db
+    .select()
+    .from(questionBank)
+    .where(and(eq(questionBank.id, body.questionId), eq(questionBank.status, 'active')))
+    .limit(1)
+  if (!q) return c.json({ error: 'Soal tidak ditemukan' }, 404)
+
+  const correctKeys = q.correctJson ?? []
+  const isCorrect =
+    q.type === 'multi'
+      ? body.selected.length === correctKeys.length && correctKeys.every((key) => body.selected.includes(key))
+      : body.selected[0] === correctKeys[0]
+  return c.json({
+    correct: isCorrect,
+    correctKeys,
+    explanation: q.explanation ?? null,
+  })
+})
 
 /** Tukar kode voucher akses menjadi entitlement paket. */
 studentRoutes.post('/vouchers/redeem', async (c) => {
@@ -221,6 +363,31 @@ studentRoutes.post('/attempts', async (c) => {
   const access = checkExamAccess(exam, { now, accessToken: body.accessToken })
   if (!access.ok) return c.json({ error: access.error, code: access.code }, 403)
 
+  // Ujian yang ditugaskan ke kelas tertentu hanya boleh dikerjakan anggota kelas itu.
+  const restrictions = await db
+    .select({ classId: classExams.classId })
+    .from(classExams)
+    .where(and(eq(classExams.tenantId, tenant.id), eq(classExams.examId, exam.id)))
+  if (restrictions.length) {
+    const [member] = await db
+      .select({ id: classMembers.id })
+      .from(classMembers)
+      .where(
+        and(
+          eq(classMembers.tenantId, tenant.id),
+          eq(classMembers.userId, user.id),
+          inArray(
+            classMembers.classId,
+            restrictions.map((row) => row.classId),
+          ),
+        ),
+      )
+      .limit(1)
+    if (!member) {
+      return c.json({ error: 'Ujian ini hanya dapat dikerjakan peserta kelas yang ditentukan.' }, 403)
+    }
+  }
+
   const activeEntitlements = await db
     .select()
     .from(entitlements)
@@ -351,6 +518,7 @@ studentRoutes.patch('/attempts/:id/answers', async (c) => {
             itemId: z.string(),
             selected: z.array(z.string()).optional(),
             text: z.string().max(8000).optional(),
+            audioUrl: z.string().max(600).optional(),
           }),
         )
         .max(300),
@@ -373,7 +541,11 @@ studentRoutes.patch('/attempts/:id/answers', async (c) => {
     for (const row of body.answers) {
       const questionId = itemMap.get(row.itemId)
       if (!questionId) continue
-      const response = row.text != null ? { text: row.text } : { selected: row.selected ?? [] }
+      const response = row.audioUrl
+        ? { text: row.text ?? '', audioUrl: row.audioUrl }
+        : row.text != null
+          ? { text: row.text }
+          : { selected: row.selected ?? [] }
       await tx
         .insert(answersTable)
         .values({

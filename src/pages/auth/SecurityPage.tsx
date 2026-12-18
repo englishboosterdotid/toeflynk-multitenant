@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Check, Copy, KeyRound, Loader2, LogOut, Monitor, ShieldCheck, Smartphone } from 'lucide-react'
+import { ArrowLeft, Bell, Check, Copy, Download, KeyRound, Loader2, LogOut, Monitor, ShieldCheck, Smartphone, Trash2 } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -15,6 +15,15 @@ interface SessionRow {
   createdAt: string
   expiresAt: string
   current: boolean
+}
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
+  const raw = window.atob(base64)
+  const output = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) output[i] = raw.charCodeAt(i)
+  return output
 }
 
 function deviceLabel(userAgent: string | null) {
@@ -60,6 +69,13 @@ export default function SecurityPage() {
   const [regenError, setRegenError] = useState('')
   const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' })
   const [pwError, setPwError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteForm, setDeleteForm] = useState({ password: '', confirm: '' })
+  const [deleteError, setDeleteError] = useState('')
+  const [pushSupported, setPushSupported] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
+  const [pushBusy, setPushBusy] = useState(false)
 
   const sessions = useQuery({
     queryKey: ['auth-sessions'],
@@ -135,6 +151,99 @@ export default function SecurityPage() {
       void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] })
     },
     onError: (err) => setPwError(err instanceof ApiError ? err.message : 'Gagal mengganti kata sandi'),
+  })
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
+    setPushSupported(true)
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => (reg ? reg.pushManager.getSubscription() : null))
+      .then((sub) => setPushEnabled(Boolean(sub)))
+      .catch(() => {})
+  }, [])
+
+  const enablePush = async () => {
+    setPushBusy(true)
+    try {
+      const keyRes = await api.get<{ publicKey: string | null }>('/api/push/key')
+      if (!keyRes.publicKey) {
+        setNotice('Notifikasi browser belum dikonfigurasi di server (VAPID belum diisi).')
+        return
+      }
+      const reg = await navigator.serviceWorker.getRegistration()
+      if (!reg) {
+        setNotice('Service worker belum aktif. Muat ulang halaman ini terlebih dahulu.')
+        return
+      }
+      const permission = await Notification.requestPermission()
+      if (permission !== 'granted') {
+        setNotice('Izin notifikasi ditolak oleh browser.')
+        return
+      }
+      const existing = await reg.pushManager.getSubscription()
+      const subscription =
+        existing ??
+        (await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyRes.publicKey),
+        }))
+      const json = subscription.toJSON()
+      await api.post('/api/push/subscribe', {
+        endpoint: subscription.endpoint,
+        keys: { p256dh: json.keys?.p256dh, auth: json.keys?.auth },
+        tenantSlug: memberships[0]?.slug,
+      })
+      setPushEnabled(true)
+      setNotice('Notifikasi browser diaktifkan di perangkat ini.')
+    } catch (err) {
+      setNotice(err instanceof ApiError ? err.message : 'Gagal mengaktifkan notifikasi browser.')
+    } finally {
+      setPushBusy(false)
+    }
+  }
+
+  const disablePush = async () => {
+    setPushBusy(true)
+    try {
+      const reg = await navigator.serviceWorker.getRegistration()
+      const subscription = reg ? await reg.pushManager.getSubscription() : null
+      if (subscription) {
+        await api.del('/api/push/subscribe', { endpoint: subscription.endpoint }).catch(() => {})
+        await subscription.unsubscribe().catch(() => {})
+      }
+      setPushEnabled(false)
+      setNotice('Notifikasi browser dimatikan di perangkat ini.')
+    } finally {
+      setPushBusy(false)
+    }
+  }
+
+  const exportData = async () => {
+    setExporting(true)
+    try {
+      const data = await api.get<Record<string, unknown>>('/api/auth/export')
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `toeflynk-data-${user?.email ?? 'akun'}.json`
+      link.click()
+      URL.revokeObjectURL(url)
+      setNotice('Data pribadi Anda berhasil diunduh sebagai file JSON.')
+    } catch (err) {
+      setNotice(err instanceof ApiError ? err.message : 'Gagal mengunduh data')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const deleteAccount = useMutation({
+    mutationFn: () => api.del('/api/auth/account', { password: deleteForm.password, confirm: deleteForm.confirm }),
+    onSuccess: async () => {
+      await logout()
+    },
+    onError: (err) => setDeleteError(err instanceof ApiError ? err.message : 'Gagal menghapus akun'),
   })
 
   const copyRecovery = () => {
@@ -404,7 +513,103 @@ export default function SecurityPage() {
             </ul>
           )}
         </section>
+
+        <section className="card mt-5 p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-bold">
+                <Bell size={18} className="text-brand-600" /> Notifikasi browser (PWA)
+              </h2>
+              <p className="mt-1 max-w-2xl text-sm text-ink-500">
+                Terima pengumuman dan info penting langsung di perangkat ini, meskipun aplikasi sedang tidak terbuka.
+              </p>
+            </div>
+            {pushEnabled ? <Badge tone="green">Aktif</Badge> : <Badge tone="slate">Nonaktif</Badge>}
+          </div>
+          <div className="mt-4">
+            {!pushSupported ? (
+              <p className="text-xs text-ink-400">Browser ini tidak mendukung Web Push.</p>
+            ) : pushEnabled ? (
+              <Button variant="ghost" disabled={pushBusy} onClick={() => void disablePush()}>
+                {pushBusy ? <Loader2 size={15} className="animate-spin" /> : <Bell size={15} />} Matikan di perangkat ini
+              </Button>
+            ) : (
+              <Button disabled={pushBusy} onClick={() => void enablePush()}>
+                {pushBusy ? <Loader2 size={15} className="animate-spin" /> : <Bell size={15} />} Aktifkan di perangkat ini
+              </Button>
+            )}
+          </div>
+        </section>
+
+        <section className="card mt-5 p-6">
+          <h2 className="flex items-center gap-2 text-base font-bold">
+            <Download size={18} className="text-brand-600" /> Privasi &amp; data pribadi
+          </h2>
+          <p className="mt-1 max-w-2xl text-sm text-ink-500">
+            Unduh salinan data pribadi Anda (profil, pesanan, paket, riwayat ujian, sertifikat) atau hapus akun.
+            Penghapusan akun bersifat anonimisasi: data ujian &amp; transaksi tetap tersimpan tanpa identitas untuk kewajiban hukum dan akuntansi.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button variant="ghost" disabled={exporting} onClick={() => void exportData()}>
+              {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+              Unduh data saya
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setDeleteOpen(true)
+                setDeleteForm({ password: '', confirm: '' })
+                setDeleteError('')
+              }}
+            >
+              <Trash2 size={15} /> Hapus akun
+            </Button>
+          </div>
+        </section>
       </main>
+
+      <Modal
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title="Hapus akun"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>Batal</Button>
+            <Button
+              variant="danger"
+              disabled={
+                deleteAccount.isPending ||
+                !deleteForm.password ||
+                deleteForm.confirm.trim().toUpperCase() !== 'HAPUS'
+              }
+              onClick={() => deleteAccount.mutate()}
+            >
+              {deleteAccount.isPending ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
+              Hapus akun permanen
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {deleteError ? <Alert tone="error">{deleteError}</Alert> : null}
+          <Alert tone="warn">
+            Tindakan ini tidak dapat dibatalkan. Anda akan keluar dari semua perangkat dan tidak dapat masuk lagi dengan email ini.
+          </Alert>
+          <Field label="Kata sandi akun">
+            <PasswordInput
+              value={deleteForm.password}
+              onChange={(e) => setDeleteForm((prev) => ({ ...prev, password: e.target.value }))}
+            />
+          </Field>
+          <Field label="Konfirmasi" hint="Ketik HAPUS (huruf kapital) untuk melanjutkan.">
+            <Input
+              value={deleteForm.confirm}
+              onChange={(e) => setDeleteForm((prev) => ({ ...prev, confirm: e.target.value }))}
+              placeholder="HAPUS"
+            />
+          </Field>
+        </div>
+      </Modal>
 
       <Modal
         open={disableOpen}

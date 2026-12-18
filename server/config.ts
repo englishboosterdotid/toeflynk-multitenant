@@ -50,6 +50,12 @@ export const config = {
     gatewayUrl: env('WHATSAPP_GATEWAY_URL'),
     gatewayToken: env('WHATSAPP_GATEWAY_TOKEN'),
   },
+  /** Web Push (PWA). Kosongkan untuk menonaktifkan; buat dengan `bun run push:keys`. */
+  push: {
+    publicKey: env('VAPID_PUBLIC_KEY'),
+    privateKey: env('VAPID_PRIVATE_KEY'),
+    subject: env('VAPID_SUBJECT', 'mailto:support@toeflynk.id'),
+  },
   r2: {
     accountId: env('R2_ACCOUNT_ID'),
     accessKeyId: env('R2_ACCESS_KEY_ID'),

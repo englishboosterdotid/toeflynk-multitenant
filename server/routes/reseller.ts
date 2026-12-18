@@ -18,6 +18,9 @@ import {
   attemptViolations,
   auditLog,
   certificates,
+  classExams,
+  classMembers,
+  classes,
   entitlements,
   examTemplates,
   exams,
@@ -194,7 +197,7 @@ resellerRoutes.get('/analytics', async (c) => {
 
 async function loadTenantStudents(
   tenantId: string,
-  opts: { q?: string; page?: number; limit?: number } = {},
+  opts: { q?: string; page?: number; limit?: number; classId?: string } = {},
 ) {
   const page = Math.max(1, opts.page ?? 1)
   const limit = Math.min(10000, Math.max(1, opts.limit ?? 50))
@@ -204,6 +207,16 @@ async function loadTenantStudents(
   if (q) {
     const pattern = `%${q.replace(/[%_]/g, '\\$&')}%`
     conditions.push(or(ilike(users.name, pattern), ilike(users.email, pattern))!)
+  }
+  if (opts.classId) {
+    const memberIds = (
+      await db
+        .select({ userId: classMembers.userId })
+        .from(classMembers)
+        .where(and(eq(classMembers.tenantId, tenantId), eq(classMembers.classId, opts.classId)))
+    ).map((row) => row.userId)
+    if (!memberIds.length) return { total: 0, page, limit, students: [] }
+    conditions.push(inArray(tenantMembers.userId, memberIds))
   }
 
   const [totalRow] = await db
@@ -286,7 +299,8 @@ resellerRoutes.get('/students', async (c) => {
   const page = Math.max(1, Number(c.req.query('page')) || 1)
   const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
   const q = c.req.query('q') || undefined
-  return c.json(await loadTenantStudents(tenant.id, { q, page, limit }))
+  const classId = c.req.query('classId') || undefined
+  return c.json(await loadTenantStudents(tenant.id, { q, page, limit, classId }))
 })
 
 const manualAccessSchema = z.object({
@@ -492,6 +506,186 @@ resellerRoutes.post('/students/:id/entitlements', async (c) => {
   }
 
   return c.json({ entitlement }, 201)
+})
+
+/* ------------------------------- kelas ------------------------------ */
+
+async function findTenantClass(tenantId: string, id: string) {
+  const [row] = await db
+    .select()
+    .from(classes)
+    .where(and(eq(classes.id, id), eq(classes.tenantId, tenantId)))
+    .limit(1)
+  return row ?? null
+}
+
+resellerRoutes.get('/classes', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select()
+    .from(classes)
+    .where(eq(classes.tenantId, tenant.id))
+    .orderBy(desc(classes.createdAt))
+  const memberCounts = await db
+    .select({ classId: classMembers.classId, n: sql<number>`count(*)::int` })
+    .from(classMembers)
+    .where(eq(classMembers.tenantId, tenant.id))
+    .groupBy(classMembers.classId)
+  const examCounts = await db
+    .select({ classId: classExams.classId, n: sql<number>`count(*)::int` })
+    .from(classExams)
+    .where(eq(classExams.tenantId, tenant.id))
+    .groupBy(classExams.classId)
+  const memberMap = new Map(memberCounts.map((row) => [row.classId, row.n]))
+  const examMap = new Map(examCounts.map((row) => [row.classId, row.n]))
+  return c.json({
+    classes: rows.map((row) => ({
+      ...row,
+      memberCount: memberMap.get(row.id) ?? 0,
+      examCount: examMap.get(row.id) ?? 0,
+    })),
+  })
+})
+
+resellerRoutes.post('/classes', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  const body = z
+    .object({ name: z.string().min(2).max(80), description: z.string().max(300).optional() })
+    .parse(await c.req.json())
+  const [created] = await db
+    .insert(classes)
+    .values({
+      id: newId('cls'),
+      tenantId: tenant.id,
+      name: body.name.trim(),
+      description: body.description?.trim() || null,
+    })
+    .returning()
+  await recordAudit({ tenantId: tenant.id, actorId: actor.id, action: 'class.create', entity: 'class', entityId: created.id, after: { name: created.name } })
+  return c.json({ class: created }, 201)
+})
+
+resellerRoutes.get('/classes/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const cls = await findTenantClass(tenant.id, c.req.param('id'))
+  if (!cls) return c.json({ error: 'Kelas tidak ditemukan' }, 404)
+  const members = await db
+    .select({ userId: users.id, name: users.name, email: users.email, joinedAt: classMembers.createdAt })
+    .from(classMembers)
+    .innerJoin(users, eq(users.id, classMembers.userId))
+    .where(and(eq(classMembers.classId, cls.id), eq(classMembers.tenantId, tenant.id)))
+    .orderBy(asc(classMembers.createdAt))
+  const assigned = await db
+    .select({ examId: classExams.examId })
+    .from(classExams)
+    .where(and(eq(classExams.classId, cls.id), eq(classExams.tenantId, tenant.id)))
+  return c.json({ class: cls, members, examIds: assigned.map((row) => row.examId) })
+})
+
+resellerRoutes.patch('/classes/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z
+    .object({ name: z.string().min(2).max(80).optional(), description: z.string().max(300).nullable().optional() })
+    .parse(await c.req.json())
+  const patch: Record<string, any> = {}
+  if (body.name !== undefined) patch.name = body.name.trim()
+  if (body.description !== undefined) patch.description = body.description?.trim() || null
+  const [updated] = await db
+    .update(classes)
+    .set(patch)
+    .where(and(eq(classes.id, c.req.param('id')), eq(classes.tenantId, tenant.id)))
+    .returning()
+  if (!updated) return c.json({ error: 'Kelas tidak ditemukan' }, 404)
+  return c.json({ class: updated })
+})
+
+resellerRoutes.delete('/classes/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  const cls = await findTenantClass(tenant.id, c.req.param('id'))
+  if (!cls) return c.json({ error: 'Kelas tidak ditemukan' }, 404)
+  await db.transaction(async (tx) => {
+    await tx.delete(classMembers).where(and(eq(classMembers.classId, cls.id), eq(classMembers.tenantId, tenant.id)))
+    await tx.delete(classExams).where(and(eq(classExams.classId, cls.id), eq(classExams.tenantId, tenant.id)))
+    await tx.delete(classes).where(and(eq(classes.id, cls.id), eq(classes.tenantId, tenant.id)))
+  })
+  await recordAudit({ tenantId: tenant.id, actorId: actor.id, action: 'class.delete', entity: 'class', entityId: cls.id, after: { name: cls.name } })
+  return c.json({ ok: true })
+})
+
+resellerRoutes.post('/classes/:id/members', async (c) => {
+  const tenant = tenantOf(c)
+  const cls = await findTenantClass(tenant.id, c.req.param('id'))
+  if (!cls) return c.json({ error: 'Kelas tidak ditemukan' }, 404)
+  const body = z.object({ userIds: z.array(z.string().min(3)).min(1).max(500) }).parse(await c.req.json())
+  const valid = await db
+    .select({ userId: tenantMembers.userId })
+    .from(tenantMembers)
+    .where(
+      and(
+        eq(tenantMembers.tenantId, tenant.id),
+        eq(tenantMembers.role, 'student'),
+        inArray(tenantMembers.userId, body.userIds),
+      ),
+    )
+  if (!valid.length) return c.json({ error: 'Peserta tidak ditemukan di tenant ini' }, 404)
+  const inserted = await db
+    .insert(classMembers)
+    .values(valid.map((row) => ({ id: newId('clm'), tenantId: tenant.id, classId: cls.id, userId: row.userId })))
+    .onConflictDoNothing({ target: [classMembers.classId, classMembers.userId] })
+    .returning({ id: classMembers.id })
+  return c.json({ ok: true, added: inserted.length })
+})
+
+resellerRoutes.delete('/classes/:id/members/:userId', async (c) => {
+  const tenant = tenantOf(c)
+  const cls = await findTenantClass(tenant.id, c.req.param('id'))
+  if (!cls) return c.json({ error: 'Kelas tidak ditemukan' }, 404)
+  await db
+    .delete(classMembers)
+    .where(
+      and(
+        eq(classMembers.classId, cls.id),
+        eq(classMembers.tenantId, tenant.id),
+        eq(classMembers.userId, c.req.param('userId')),
+      ),
+    )
+  return c.json({ ok: true })
+})
+
+resellerRoutes.post('/classes/:id/exams', async (c) => {
+  const tenant = tenantOf(c)
+  const cls = await findTenantClass(tenant.id, c.req.param('id'))
+  if (!cls) return c.json({ error: 'Kelas tidak ditemukan' }, 404)
+  const body = z.object({ examId: z.string().min(3) }).parse(await c.req.json())
+  const [exam] = await db
+    .select({ id: exams.id })
+    .from(exams)
+    .where(and(eq(exams.id, body.examId), eq(exams.tenantId, tenant.id)))
+    .limit(1)
+  if (!exam) return c.json({ error: 'Ujian tidak ditemukan' }, 404)
+  await db
+    .insert(classExams)
+    .values({ id: newId('cle'), tenantId: tenant.id, classId: cls.id, examId: exam.id })
+    .onConflictDoNothing({ target: [classExams.classId, classExams.examId] })
+  return c.json({ ok: true })
+})
+
+resellerRoutes.delete('/classes/:id/exams/:examId', async (c) => {
+  const tenant = tenantOf(c)
+  const cls = await findTenantClass(tenant.id, c.req.param('id'))
+  if (!cls) return c.json({ error: 'Kelas tidak ditemukan' }, 404)
+  await db
+    .delete(classExams)
+    .where(
+      and(
+        eq(classExams.classId, cls.id),
+        eq(classExams.tenantId, tenant.id),
+        eq(classExams.examId, c.req.param('examId')),
+      ),
+    )
+  return c.json({ ok: true })
 })
 
 /* ---------------------------- tim & email --------------------------- */
@@ -887,7 +1081,13 @@ const csvCell = (value: unknown) => {
 
 resellerRoutes.get('/students/export', async (c) => {
   const tenant = tenantOf(c)
-  const students = (await loadTenantStudents(tenant.id, { q: c.req.query('q') || undefined, limit: 10000 })).students
+  const students = (
+    await loadTenantStudents(tenant.id, {
+      q: c.req.query('q') || undefined,
+      classId: c.req.query('classId') || undefined,
+      limit: 10000,
+    })
+  ).students
   const headers = ['nama', 'email', 'telepon', 'status', 'bergabung', 'attempt', 'pesanan_lunas', 'total_belanja', 'tag', 'sumber', 'catatan']
   const rows = students.map((student) => [
     student.name,
@@ -1474,6 +1674,17 @@ resellerRoutes.get('/attempts', async (c) => {
   const filters = [eq(attempts.tenantId, tenant.id)]
   if (flaggedOnly) filters.push(eq(attempts.flagged, true))
   if (examId) filters.push(eq(attempts.examId, examId))
+  const classId = c.req.query('classId') || undefined
+  if (classId) {
+    const memberIds = (
+      await db
+        .select({ userId: classMembers.userId })
+        .from(classMembers)
+        .where(and(eq(classMembers.tenantId, tenant.id), eq(classMembers.classId, classId)))
+    ).map((row) => row.userId)
+    if (!memberIds.length) return c.json({ total: 0, page, limit, attempts: [] })
+    filters.push(inArray(attempts.userId, memberIds))
+  }
 
   const [totalRow] = await db
     .select({ n: sql<number>`count(*)::int` })
@@ -1517,7 +1728,8 @@ resellerRoutes.get('/results', async (c) => {
   const tenant = tenantOf(c)
   const examId = c.req.query('examId') || undefined
   const status = (c.req.query('status') || undefined) as any
-  const rows = await loadTenantResults(tenant.id, { examId, status })
+  const classId = c.req.query('classId') || undefined
+  const rows = await loadTenantResults(tenant.id, { examId, status, classId })
   return c.json({ results: rows, summary: summarizeResults(rows) })
 })
 
@@ -1525,7 +1737,8 @@ resellerRoutes.get('/results/export', async (c) => {
   const tenant = tenantOf(c)
   const examId = c.req.query('examId') || undefined
   const status = (c.req.query('status') || undefined) as any
-  const rows = await loadTenantResults(tenant.id, { examId, status })
+  const classId = c.req.query('classId') || undefined
+  const rows = await loadTenantResults(tenant.id, { examId, status, classId })
   return c.body(resultsCsv(rows), 200, {
     'Content-Type': 'text/csv; charset=utf-8',
     'Content-Disposition': `attachment; filename="hasil-ujian-${tenant.slug}.csv"`,

@@ -1,10 +1,10 @@
 /**
  * Rekap hasil ujian untuk ekspor CSV dan halaman laporan cetak (PDF via print).
  */
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { AttemptStatus } from '../../shared/types'
 import { db } from '../db/client'
-import { attempts, exams, users } from '../db/schema'
+import { attempts, classMembers, exams, users } from '../db/schema'
 import { serializeCsv } from './bank-backup'
 
 export const RESULT_SKILLS = ['listening', 'structure', 'reading', 'writing', 'speaking'] as const
@@ -47,12 +47,23 @@ const isoOrEmpty = (value: Date | string | null | undefined) => {
 export interface ResultFilters {
   examId?: string
   status?: AttemptStatus
+  classId?: string
 }
 
 export async function loadTenantResults(tenantId: string, filters: ResultFilters = {}) {
   const conditions = [eq(attempts.tenantId, tenantId)]
   if (filters.examId) conditions.push(eq(attempts.examId, filters.examId))
   if (filters.status) conditions.push(eq(attempts.status, filters.status))
+  if (filters.classId) {
+    const memberIds = (
+      await db
+        .select({ userId: classMembers.userId })
+        .from(classMembers)
+        .where(and(eq(classMembers.tenantId, tenantId), eq(classMembers.classId, filters.classId)))
+    ).map((row) => row.userId)
+    if (!memberIds.length) return []
+    conditions.push(inArray(attempts.userId, memberIds))
+  }
 
   const rows = await db
     .select({ attempt: attempts, exam: exams, user: users })

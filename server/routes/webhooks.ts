@@ -49,7 +49,10 @@ webhookRoutes.post('/:provider', async (c) => {
         .limit(1)
 
   if (!order && !subscriptionOrder) {
-    await db.update(webhookEvents).set({ processedAt: new Date() }).where(eq(webhookEvents.id, event.id))
+    await db
+      .update(webhookEvents)
+      .set({ processedAt: new Date(), result: 'ignored:order_not_found' })
+      .where(eq(webhookEvents.id, event.id))
     return c.json({ ok: true, ignored: 'order_not_found' })
   }
 
@@ -59,7 +62,10 @@ webhookRoutes.post('/:provider', async (c) => {
   const invoiceNo = order?.invoiceNo ?? subscriptionOrder!.invoiceNo
   const expectedAmount = order?.amountIdr ?? subscriptionOrder!.amountIdr
   if (parsed.amountIdr != null && parsed.amountIdr !== expectedAmount) {
-    await db.update(webhookEvents).set({ processedAt: new Date() }).where(eq(webhookEvents.id, event.id))
+    await db
+      .update(webhookEvents)
+      .set({ processedAt: new Date(), result: 'ignored:amount_mismatch' })
+      .where(eq(webhookEvents.id, event.id))
     console.warn(
       `[webhook] amount mismatch for ${invoiceNo}: provider ${parsed.amountIdr} vs order ${expectedAmount}`,
     )
@@ -83,7 +89,10 @@ webhookRoutes.post('/:provider', async (c) => {
       case 'pending':
         break
     }
-    await db.update(webhookEvents).set({ processedAt: new Date() }).where(eq(webhookEvents.id, event.id))
+    await db
+      .update(webhookEvents)
+      .set({ processedAt: new Date(), result: `subscription:${parsed.status}` })
+      .where(eq(webhookEvents.id, event.id))
     return c.json({ ok: true })
   }
 
@@ -132,6 +141,9 @@ webhookRoutes.post('/:provider', async (c) => {
       break
   }
 
-  await db.update(webhookEvents).set({ processedAt: new Date() }).where(eq(webhookEvents.id, event.id))
+  await db
+    .update(webhookEvents)
+    .set({ processedAt: new Date(), result: parsed.status })
+    .where(eq(webhookEvents.id, event.id))
   return c.json({ ok: true })
 })

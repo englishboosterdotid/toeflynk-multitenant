@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, Flag, Maximize, Play, Send, VolumeX } from 'lucide-react'
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, Flag, Maximize, Mic, Play, Send, Square, VolumeX } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Alert, Button, Modal, Spinner } from '../../components/ui'
@@ -78,6 +78,14 @@ export default function ExamRunner() {
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [textAnswers, setTextAnswers] = useState<Record<string, string>>({})
+  const [audioAnswers, setAudioAnswers] = useState<Record<string, string>>({})
+  const [recordingItemId, setRecordingItemId] = useState<string | null>(null)
+  const [recordSeconds, setRecordSeconds] = useState(0)
+  const [uploadingAudio, setUploadingAudio] = useState(false)
+  const [audioError, setAudioError] = useState('')
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const audioChunksRef = useRef<Blob[]>([])
+  const mediaStreamRef = useRef<MediaStream | null>(null)
   const [flags, setFlags] = useState<Record<string, boolean>>({})
   const [violations, setViolations] = useState(0)
   const [integrity, setIntegrity] = useState(100)
@@ -101,12 +109,15 @@ export default function ExamRunner() {
     if (data) {
       const initial: Record<string, string[]> = {}
       const texts: Record<string, string> = {}
+      const audios: Record<string, string> = {}
       for (const item of data.items) {
         if (item.response?.selected) initial[item.id] = item.response.selected
         if (item.response?.text) texts[item.id] = item.response.text
+        if (item.response?.audioUrl) audios[item.id] = item.response.audioUrl
       }
       setAnswers(initial)
       setTextAnswers(texts)
+      setAudioAnswers(audios)
       setIntegrity(data.attempt.integrityScore)
     }
   }, [data])
@@ -130,8 +141,9 @@ export default function ExamRunner() {
           itemId: item.id,
           selected: answers[item.id] ?? [],
           text: textAnswers[item.id] ?? undefined,
+          audioUrl: audioAnswers[item.id] ?? undefined,
         }))
-        .filter((row) => row.selected.length > 0 || (row.text ?? '').length > 0)
+        .filter((row) => row.selected.length > 0 || (row.text ?? '').length > 0 || Boolean(row.audioUrl))
 
       try {
         await api.patch(`/api/t/${slug}/student/attempts/${attempt.id}/answers`, {
@@ -145,8 +157,88 @@ export default function ExamRunner() {
         }
       }
     },
-    [answers, attempt, items, navigate, slug, textAnswers],
+    [answers, attempt, items, navigate, slug, textAnswers, audioAnswers],
   )
+
+  /* ----------------------- rekaman jawaban speaking ---------------------- */
+
+  const uploadRecording = useCallback(
+    async (itemId: string, blob: Blob) => {
+      setUploadingAudio(true)
+      setAudioError('')
+      try {
+        const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm'
+        const form = new FormData()
+        form.append('file', blob, `jawaban-${itemId}.${ext}`)
+        const res = await api.post<{ url: string }>(`/api/t/${slug}/student/uploads`, form)
+        setAudioAnswers((prev) => ({ ...prev, [itemId]: res.url }))
+        dirty.current = true
+      } catch (err) {
+        setAudioError(err instanceof ApiError ? err.message : 'Gagal mengunggah rekaman. Coba lagi.')
+      } finally {
+        setUploadingAudio(false)
+      }
+    },
+    [slug],
+  )
+
+  const stopRecording = useCallback(() => {
+    const recorder = mediaRecorderRef.current
+    if (recorder && recorder.state !== 'inactive') recorder.stop()
+    mediaRecorderRef.current = null
+    setRecordingItemId(null)
+    setRecordSeconds(0)
+  }, [])
+
+  const startRecording = useCallback(
+    async (itemId: string) => {
+      setAudioError('')
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+        mediaStreamRef.current = stream
+        const preferred = ['audio/webm', 'audio/mp4', 'audio/ogg'].find(
+          (type) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(type),
+        )
+        const recorder = preferred ? new MediaRecorder(stream, { mimeType: preferred }) : new MediaRecorder(stream)
+        audioChunksRef.current = []
+        recorder.ondataavailable = (event) => {
+          if (event.data.size > 0) audioChunksRef.current.push(event.data)
+        }
+        recorder.onstop = () => {
+          const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' })
+          stream.getTracks().forEach((track) => track.stop())
+          mediaStreamRef.current = null
+          if (blob.size > 0) void uploadRecording(itemId, blob)
+        }
+        mediaRecorderRef.current = recorder
+        recorder.start()
+        setRecordingItemId(itemId)
+        setRecordSeconds(0)
+      } catch {
+        setAudioError('Izin mikrofon ditolak atau perangkat tidak tersedia.')
+      }
+    },
+    [uploadRecording],
+  )
+
+  useEffect(() => {
+    if (!recordingItemId) return
+    const timer = setInterval(() => setRecordSeconds((s) => s + 1), 1000)
+    return () => clearInterval(timer)
+  }, [recordingItemId])
+
+  // Hentikan rekaman bila pindah soal / keluar halaman.
+  useEffect(() => {
+    if (recordingItemId && current && recordingItemId !== current.id) stopRecording()
+  }, [index, recordingItemId, current, stopRecording])
+
+  useEffect(() => {
+    return () => {
+      const recorder = mediaRecorderRef.current
+      if (recorder && recorder.state !== 'inactive') recorder.stop()
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop())
+    }
+  }, [])
 
   useEffect(() => {
     if (!started) return
@@ -483,6 +575,39 @@ export default function ExamRunner() {
 
             {current.type === 'essay' || current.type === 'speaking' ? (
               <div className="mt-5">
+                {current.type === 'speaking' ? (
+                  <div className="mb-4 rounded-xl border border-ink-200 bg-ink-50 p-4">
+                    <p className="text-xs font-bold uppercase tracking-wide text-ink-500">Rekaman jawaban speaking</p>
+                    {audioError ? <p className="mt-2 text-xs font-semibold text-rose-600">{audioError}</p> : null}
+                    {audioAnswers[current.id] ? (
+                      <audio controls src={audioAnswers[current.id]} className="mt-2 w-full" />
+                    ) : null}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {recordingItemId === current.id ? (
+                        <>
+                          <Button type="button" variant="danger" className="px-3 py-1.5 text-xs" onClick={stopRecording}>
+                            <Square size={13} /> Stop ({recordSeconds}s)
+                          </Button>
+                          <span className="text-xs font-semibold text-rose-600">Merekam…</span>
+                        </>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="soft"
+                          className="px-3 py-1.5 text-xs"
+                          disabled={uploadingAudio || Boolean(recordingItemId)}
+                          onClick={() => void startRecording(current.id)}
+                        >
+                          <Mic size={14} /> {audioAnswers[current.id] ? 'Rekam ulang' : 'Mulai rekam'}
+                        </Button>
+                      )}
+                      {uploadingAudio ? <span className="text-xs text-ink-500">Mengunggah rekaman…</span> : null}
+                    </div>
+                    <p className="mt-2 text-[11px] text-ink-400">
+                      Rekaman diunggah otomatis setelah Stop dan ikut tersimpan bersama jawaban. Anda juga bisa menuliskan catatan singkat di bawah.
+                    </p>
+                  </div>
+                ) : null}
                 <textarea
                   className="input min-h-56"
                   placeholder={t('student.essayPlaceholder')}

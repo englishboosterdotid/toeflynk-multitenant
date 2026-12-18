@@ -1,57 +1,62 @@
 import { Loader2 } from 'lucide-react'
-import { Component, type ReactNode } from 'react'
+import { Component, Suspense, lazy, type ReactNode } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { useAuth, membershipFor } from './lib/auth'
 import { useI18n } from './lib/i18n'
 
-import AuthPage from './pages/auth/AuthPage'
-import { ForgotPassword, ResetPassword } from './pages/auth/PasswordPages'
-import SecurityPage from './pages/auth/SecurityPage'
-import ApiDocs from './pages/platform/ApiDocs'
-import LegalPage from './pages/platform/LegalPage'
-import Landing from './pages/platform/Landing'
-import TenantSite from './pages/public/TenantSite'
-import CheckoutPage from './pages/public/CheckoutPage'
-import OrderStatusPage from './pages/public/OrderStatusPage'
-import StudentDashboard from './pages/student/StudentDashboard'
-import StudentHistory from './pages/student/StudentHistory'
-import ExamRunner from './pages/student/ExamRunner'
-import ResultPage from './pages/student/ResultPage'
-import ReviewPage from './pages/student/ReviewPage'
-import CertificatePage from './pages/student/CertificatePage'
-import StudentSupport from './pages/student/SupportPage'
-import StudentLeaderboard from './pages/student/LeaderboardPage'
-import ResellerOverview from './pages/reseller/Overview'
-import ResellerAnalytics from './pages/reseller/Analytics'
-import ResellerExams from './pages/reseller/Exams'
-import ResellerPackages from './pages/reseller/Packages'
-import ResellerPromos from './pages/reseller/Promos'
-import ResellerVouchers from './pages/reseller/Vouchers'
-import ResellerAnnouncements from './pages/reseller/Announcements'
-import ResellerTeam from './pages/reseller/Team'
-import ResellerAffiliates from './pages/reseller/Affiliates'
-import ResellerIntegrations from './pages/reseller/Integrations'
-import ResellerSupport from './pages/reseller/Support'
-import ResellerStudents from './pages/reseller/Students'
-import ResellerOrders from './pages/reseller/Orders'
-import ResellerLedger from './pages/reseller/Ledger'
-import ResellerAttempts from './pages/reseller/Attempts'
-import ResellerResultsReport from './pages/reseller/ResultsReport'
-import ResellerCertificates from './pages/reseller/Certificates'
-import ResellerSettings from './pages/reseller/Settings'
-import ResellerSubscription from './pages/reseller/Subscription'
-import Builder from './pages/builder/Builder'
-import SuperOverview from './pages/superadmin/Overview'
-import SuperTenants from './pages/superadmin/Tenants'
-import SuperTemplates from './pages/superadmin/Templates'
-import SuperTemplateEditor from './pages/superadmin/TemplateEditor'
-import SuperBank from './pages/superadmin/Bank'
-import SuperScoring from './pages/superadmin/Scoring'
-import SuperOrders from './pages/superadmin/Orders'
-import SuperPayouts from './pages/superadmin/Payouts'
-import SuperAudit from './pages/superadmin/Audit'
-import SuperMonitoring from './pages/superadmin/Monitoring'
-import SuperPlans from './pages/superadmin/Plans'
+/* Halaman dimuat lazy per rute supaya bundle awal tetap kecil. */
+const AuthPage = lazy(() => import('./pages/auth/AuthPage'))
+const ForgotPassword = lazy(() => import('./pages/auth/PasswordPages').then((m) => ({ default: m.ForgotPassword })))
+const ResetPassword = lazy(() => import('./pages/auth/PasswordPages').then((m) => ({ default: m.ResetPassword })))
+const SecurityPage = lazy(() => import('./pages/auth/SecurityPage'))
+const ApiDocs = lazy(() => import('./pages/platform/ApiDocs'))
+const LegalPage = lazy(() => import('./pages/platform/LegalPage'))
+const Landing = lazy(() => import('./pages/platform/Landing'))
+const TenantSite = lazy(() => import('./pages/public/TenantSite'))
+const CheckoutPage = lazy(() => import('./pages/public/CheckoutPage'))
+const OrderStatusPage = lazy(() => import('./pages/public/OrderStatusPage'))
+const StudentDashboard = lazy(() => import('./pages/student/StudentDashboard'))
+const StudentHistory = lazy(() => import('./pages/student/StudentHistory'))
+const ExamRunner = lazy(() => import('./pages/student/ExamRunner'))
+const ResultPage = lazy(() => import('./pages/student/ResultPage'))
+const ReviewPage = lazy(() => import('./pages/student/ReviewPage'))
+const CertificatePage = lazy(() => import('./pages/student/CertificatePage'))
+const StudentSupport = lazy(() => import('./pages/student/SupportPage'))
+const StudentLeaderboard = lazy(() => import('./pages/student/LeaderboardPage'))
+const PracticePage = lazy(() => import('./pages/student/PracticePage'))
+const ResellerOverview = lazy(() => import('./pages/reseller/Overview'))
+const ResellerAnalytics = lazy(() => import('./pages/reseller/Analytics'))
+const ResellerExams = lazy(() => import('./pages/reseller/Exams'))
+const ResellerPackages = lazy(() => import('./pages/reseller/Packages'))
+const ResellerPromos = lazy(() => import('./pages/reseller/Promos'))
+const ResellerVouchers = lazy(() => import('./pages/reseller/Vouchers'))
+const ResellerAnnouncements = lazy(() => import('./pages/reseller/Announcements'))
+const ResellerTeam = lazy(() => import('./pages/reseller/Team'))
+const ResellerClasses = lazy(() => import('./pages/reseller/Classes'))
+const ResellerAffiliates = lazy(() => import('./pages/reseller/Affiliates'))
+const ResellerIntegrations = lazy(() => import('./pages/reseller/Integrations'))
+const ResellerSupport = lazy(() => import('./pages/reseller/Support'))
+const ResellerStudents = lazy(() => import('./pages/reseller/Students'))
+const ResellerOrders = lazy(() => import('./pages/reseller/Orders'))
+const ResellerLedger = lazy(() => import('./pages/reseller/Ledger'))
+const ResellerAttempts = lazy(() => import('./pages/reseller/Attempts'))
+const ResellerResultsReport = lazy(() => import('./pages/reseller/ResultsReport'))
+const ResellerCertificates = lazy(() => import('./pages/reseller/Certificates'))
+const ResellerSettings = lazy(() => import('./pages/reseller/Settings'))
+const ResellerSubscription = lazy(() => import('./pages/reseller/Subscription'))
+const Builder = lazy(() => import('./pages/builder/Builder'))
+const SuperOverview = lazy(() => import('./pages/superadmin/Overview'))
+const SuperTenants = lazy(() => import('./pages/superadmin/Tenants'))
+const SuperTemplates = lazy(() => import('./pages/superadmin/Templates'))
+const SuperTemplateEditor = lazy(() => import('./pages/superadmin/TemplateEditor'))
+const SuperBank = lazy(() => import('./pages/superadmin/Bank'))
+const SuperScoring = lazy(() => import('./pages/superadmin/Scoring'))
+const SuperOrders = lazy(() => import('./pages/superadmin/Orders'))
+const SuperPayouts = lazy(() => import('./pages/superadmin/Payouts'))
+const SuperAudit = lazy(() => import('./pages/superadmin/Audit'))
+const SuperMonitoring = lazy(() => import('./pages/superadmin/Monitoring'))
+const SuperPlans = lazy(() => import('./pages/superadmin/Plans'))
+const SuperWebhooks = lazy(() => import('./pages/superadmin/Webhooks'))
 
 /* ------------------------------ guards ------------------------------ */
 
@@ -150,6 +155,7 @@ function NotFound() {
 export default function App() {
   return (
     <ErrorBoundary>
+      <Suspense fallback={<FullPageSpinner />}>
       <Routes>
         {/* platform */}
         <Route path="/" element={<Landing />} />
@@ -252,6 +258,14 @@ export default function App() {
           }
         />
         <Route
+          path="/admin/webhook"
+          element={
+            <RequireSuperadmin>
+              <SuperWebhooks />
+            </RequireSuperadmin>
+          }
+        />
+        <Route
           path="/admin/audit"
           element={
             <RequireSuperadmin>
@@ -328,6 +342,14 @@ export default function App() {
           element={
             <RequireStudent>
               <StudentLeaderboard />
+            </RequireStudent>
+          }
+        />
+        <Route
+          path="/:slug/app/latihan"
+          element={
+            <RequireStudent>
+              <PracticePage />
             </RequireStudent>
           }
         />
@@ -409,6 +431,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerStudents />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/kelas"
+          element={
+            <RequireStaff>
+              <ResellerClasses />
             </RequireStaff>
           }
         />
@@ -497,6 +527,7 @@ export default function App() {
         <Route path="/:slug" element={<TenantSite />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
+      </Suspense>
     </ErrorBoundary>
   )
 }

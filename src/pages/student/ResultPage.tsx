@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Award, ChevronLeft, ListChecks, ShieldAlert } from 'lucide-react'
+import { Award, ChevronLeft, ListChecks, Printer, ShieldAlert } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { Alert, Badge, Spinner, StatusBadge } from '../../components/ui'
 import { StudentShell } from '../../layouts/StudentShell'
@@ -44,9 +44,22 @@ export default function ResultPage() {
 
   return (
     <StudentShell slug={slug} title={t('result.title')}>
-      <Link to={`/${slug}/app`} className="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-ink-500 hover:text-ink-800">
-        <ChevronLeft size={16} /> {t('student.backToDashboard')}
-      </Link>
+      <style>{`
+        @media print {
+          body header, body nav, .no-print { display: none !important; }
+          body { background: #fff !important; }
+          main { padding: 0 !important; }
+          .card { box-shadow: none !important; break-inside: avoid; }
+        }
+      `}</style>
+      <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2">
+        <Link to={`/${slug}/app`} className="inline-flex items-center gap-1 text-sm font-semibold text-ink-500 hover:text-ink-800">
+          <ChevronLeft size={16} /> {t('student.backToDashboard')}
+        </Link>
+        <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => window.print()}>
+          <Printer size={14} /> Cetak / Simpan PDF
+        </button>
+      </div>
 
       <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
         <div className="card overflow-hidden p-0">

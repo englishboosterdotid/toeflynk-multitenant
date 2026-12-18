@@ -7,9 +7,18 @@ import { defaultSiteDocument } from '../../shared/blocks'
 import { config } from '../config'
 import { db } from '../db/client'
 import {
+  attempts,
+  certificates,
+  entitlements,
+  exams,
+  notifications,
+  orders,
+  packages,
   passwordResets,
+  pushSubscriptions,
   sessions,
   siteDocuments,
+  studentProfiles,
   tenantMembers,
   tenants,
   users,
@@ -29,6 +38,7 @@ import {
   verifyTwoFactorChallenge,
 } from '../lib/two-factor'
 import { emailIdentity, rateLimit, requestIp, resetRateLimit } from '../middleware/rate-limit'
+import { recordAudit } from '../services/audit'
 import { queueMail, resetPasswordMail, welcomeMail } from '../services/mail'
 import type { AppEnv } from '../middleware/auth'
 
@@ -463,6 +473,172 @@ authRoutes.post('/sessions/revoke-others', async (c) => {
     )
     .returning({ id: sessions.id })
   return c.json({ ok: true, revoked: rows.length })
+})
+
+/* --------------------- ekspor & hapus akun -------------------------- */
+
+/** Unduh seluruh data pribadi milik pengguna yang sedang masuk (format JSON). */
+authRoutes.get('/export', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'Silakan masuk terlebih dahulu' }, 401)
+
+  const [profile] = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      phone: users.phone,
+      locale: users.locale,
+      twoFactorEnabled: users.twoFactorEnabled,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+    .where(eq(users.id, user.id))
+    .limit(1)
+
+  const memberships = await db
+    .select({ tenant: tenants.name, slug: tenants.slug, role: tenantMembers.role, joinedAt: tenantMembers.createdAt })
+    .from(tenantMembers)
+    .innerJoin(tenants, eq(tenants.id, tenantMembers.tenantId))
+    .where(eq(tenantMembers.userId, user.id))
+
+  const myOrders = await db
+    .select({
+      invoiceNo: orders.invoiceNo,
+      packageName: packages.name,
+      amountIdr: orders.amountIdr,
+      discountIdr: orders.discountIdr,
+      status: orders.status,
+      createdAt: orders.createdAt,
+      paidAt: orders.paidAt,
+    })
+    .from(orders)
+    .leftJoin(packages, eq(packages.id, orders.packageId))
+    .where(eq(orders.userId, user.id))
+    .orderBy(desc(orders.createdAt))
+
+  const myEntitlements = await db
+    .select({
+      packageName: packages.name,
+      examType: entitlements.examType,
+      attemptsTotal: entitlements.attemptsTotal,
+      attemptsUsed: entitlements.attemptsUsed,
+      expiresAt: entitlements.expiresAt,
+      status: entitlements.status,
+    })
+    .from(entitlements)
+    .leftJoin(packages, eq(packages.id, entitlements.packageId))
+    .where(eq(entitlements.userId, user.id))
+
+  const myAttempts = await db
+    .select({
+      attemptId: attempts.id,
+      examTitle: exams.title,
+      examType: exams.examType,
+      status: attempts.status,
+      totalScore: attempts.totalScore,
+      band: attempts.band,
+      integrityScore: attempts.integrityScore,
+      flagged: attempts.flagged,
+      startedAt: attempts.startedAt,
+      submittedAt: attempts.submittedAt,
+    })
+    .from(attempts)
+    .leftJoin(exams, eq(exams.id, attempts.examId))
+    .where(eq(attempts.userId, user.id))
+    .orderBy(desc(attempts.startedAt))
+
+  const myCertificates = await db
+    .select({
+      serial: certificates.serial,
+      examTitle: certificates.examTitle,
+      scoreLabel: certificates.scoreLabel,
+      status: certificates.status,
+      issuedAt: certificates.issuedAt,
+    })
+    .from(certificates)
+    .innerJoin(attempts, eq(attempts.id, certificates.attemptId))
+    .where(eq(attempts.userId, user.id))
+
+  return c.json({
+    exportedAt: new Date().toISOString(),
+    profile,
+    memberships,
+    orders: myOrders,
+    entitlements: myEntitlements,
+    attempts: myAttempts,
+    certificates: myCertificates,
+  })
+})
+
+/**
+ * Hapus akun (anonimisasi). Data ujian & transaksi tetap disimpan tanpa
+ * identitas untuk kewajiban hukum/akuntansi. Pemilik tenant ditolak agar
+ * lembaga tidak yatim; superadmin ditolak.
+ */
+authRoutes.delete('/account', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'Silakan masuk terlebih dahulu' }, 401)
+  const body = z
+    .object({ password: z.string().min(1), confirm: z.string() })
+    .parse(await c.req.json())
+
+  if (body.confirm.trim().toUpperCase() !== 'HAPUS') {
+    return c.json({ error: 'Ketik HAPUS untuk mengonfirmasi penghapusan akun' }, 400)
+  }
+  if (user.isSuperadmin) {
+    return c.json({ error: 'Akun superadmin tidak dapat dihapus dari halaman ini' }, 403)
+  }
+  const [row] = await db.select().from(users).where(eq(users.id, user.id)).limit(1)
+  if (!row || !(await verifyPassword(body.password, row.passwordHash))) {
+    return c.json({ error: 'Kata sandi salah' }, 401)
+  }
+  const owned = await db
+    .select({ id: tenants.id })
+    .from(tenants)
+    .where(eq(tenants.ownerUserId, user.id))
+    .limit(1)
+  if (owned.length) {
+    return c.json(
+      { error: 'Akun ini adalah pemilik lembaga. Transfer kepemilikan atau hubungi dukungan sebelum menghapus akun.' },
+      409,
+    )
+  }
+
+  const placeholder = await hashPassword(newToken())
+  await db.transaction(async (tx) => {
+    await tx
+      .update(users)
+      .set({
+        email: `deleted+${user.id}@toeflynk.invalid`,
+        name: 'Akun Dihapus',
+        phone: null,
+        avatarUrl: null,
+        passwordHash: placeholder,
+        status: 'deleted',
+        twoFactorEnabled: false,
+        twoFactorSecret: null,
+        twoFactorRecoveryCodes: null,
+      })
+      .where(eq(users.id, user.id))
+    await tx.delete(sessions).where(eq(sessions.userId, user.id))
+    await tx.delete(passwordResets).where(eq(passwordResets.userId, user.id))
+    await tx.delete(tenantMembers).where(eq(tenantMembers.userId, user.id))
+    await tx.delete(notifications).where(eq(notifications.userId, user.id))
+    await tx.delete(studentProfiles).where(eq(studentProfiles.userId, user.id))
+    await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, user.id))
+  })
+
+  await recordAudit({
+    tenantId: null,
+    actorId: user.id,
+    action: 'account.delete',
+    entity: 'user',
+    entityId: user.id,
+    after: { anonymized: true },
+  })
+  deleteCookie(c, SESSION_COOKIE, { path: '/' })
+  return c.json({ ok: true })
 })
 
 authRoutes.post('/password/forgot', async (c) => {

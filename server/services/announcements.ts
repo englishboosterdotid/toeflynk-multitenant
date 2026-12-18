@@ -9,6 +9,7 @@ import { db } from '../db/client'
 import { announcements, notifications, tenantMembers, tenants, users } from '../db/schema'
 import { newId } from '../lib/ids'
 import { announcementMail, queueMail } from './mail'
+import { sendPushToUsers } from './push'
 
 const CHUNK = 500
 
@@ -90,6 +91,19 @@ export async function createAnnouncement(params: {
         { tenantId: params.tenantId },
       )
     }
+  }
+
+  // Web Push ke perangkat yang sudah berlangganan (diamkan bila VAPID belum diisi).
+  if (students.length) {
+    void sendPushToUsers(
+      students.map((student) => student.userId),
+      {
+        title: created.title,
+        body: created.body.length > 180 ? `${created.body.slice(0, 177)}…` : created.body,
+        url: `/${tenant.slug}/app`,
+        tag: `announcement-${created.id}`,
+      },
+    ).catch(() => {})
   }
 
   return { announcement: created, recipients: students.length, emailsQueued: sendEmail ? students.length : 0 }

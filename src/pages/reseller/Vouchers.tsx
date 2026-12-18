@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Select, Spinner } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
+import { useI18n } from '../../lib/i18n'
 import { ResellerLayout } from './ResellerLayout'
 
 interface Voucher {
@@ -42,6 +43,8 @@ const emptyForm = {
 
 export default function ResellerVouchers() {
   const { slug = '' } = useParams()
+  const { lang } = useI18n()
+  const tr = (id: string, en: string) => (lang === 'en' ? en : id)
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(emptyForm)
@@ -78,10 +81,15 @@ export default function ResellerVouchers() {
       setOpen(false)
       setForm(emptyForm)
       setError('')
-      setNotice(`${data.vouchers.length} kode voucher berhasil dibuat. Bagikan ke peserta untuk ditukai di dasbor mereka.`)
+      setNotice(
+        tr(
+          `${data.vouchers.length} kode voucher berhasil dibuat. Bagikan ke peserta untuk ditukai di dasbor mereka.`,
+          `${data.vouchers.length} voucher codes created. Share them with students to redeem in their dashboard.`,
+        ),
+      )
       void invalidate()
     },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Gagal membuat voucher'),
+    onError: (err) => setError(err instanceof ApiError ? err.message : tr('Gagal membuat voucher', 'Failed to create vouchers')),
   })
 
   const toggle = useMutation({
@@ -104,14 +112,24 @@ export default function ResellerVouchers() {
   const selectedPackage = packageList.find((pkg) => pkg.id === form.packageId)
 
   return (
-    <ResellerLayout slug={slug} title="Voucher akses" subtitle="Kode sekali/banyak pakai untuk membuka paket tanpa payment gateway.">
+    <ResellerLayout
+      slug={slug}
+      title={tr('Voucher akses', 'Access vouchers')}
+      subtitle={tr(
+        'Kode sekali/banyak pakai untuk membuka paket tanpa payment gateway.',
+        'Single or multi-use codes to unlock packages without a payment gateway.',
+      )}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-xl text-sm text-ink-500">
-          Cocok untuk pembelian offline, sekolah, atau bagi-bagi hadiah. Peserta menukai kode di dasbor dan paket langsung aktif.
+          {tr(
+            'Cocok untuk pembelian offline, sekolah, atau bagi-bagi hadiah. Peserta menukai kode di dasbor dan paket langsung aktif.',
+            'Great for offline purchases, schools, or giveaways. Students redeem a code in their dashboard and the package activates instantly.',
+          )}
         </p>
         <div className="flex items-center gap-2">
           <a href={`/api/t/${slug}/admin/vouchers/export`} className="btn-ghost" download>
-            <Download size={15} /> Ekspor CSV
+            <Download size={15} /> {tr('Ekspor CSV', 'Export CSV')}
           </a>
           <Button
             onClick={() => {
@@ -120,7 +138,7 @@ export default function ResellerVouchers() {
               setOpen(true)
             }}
           >
-            <Plus size={16} /> Buat voucher
+            <Plus size={16} /> {tr('Buat voucher', 'Create vouchers')}
           </Button>
         </div>
       </div>
@@ -131,18 +149,18 @@ export default function ResellerVouchers() {
         </div>
       ) : null}
 
-      {vouchers.isLoading ? <Spinner label="Memuat voucher…" /> : null}
+      {vouchers.isLoading ? <Spinner label={tr('Memuat voucher…', 'Loading vouchers…')} /> : null}
 
       {vouchers.data?.vouchers.length ? (
         <div className="table-wrap mt-5">
           <table className="table">
             <thead>
               <tr>
-                <th>Kode</th>
-                <th>Paket</th>
-                <th>Pemakaian</th>
-                <th>Berlaku sampai</th>
-                <th>Status</th>
+                <th>{tr('Kode', 'Code')}</th>
+                <th>{tr('Paket', 'Package')}</th>
+                <th>{tr('Pemakaian', 'Usage')}</th>
+                <th>{tr('Berlaku sampai', 'Valid until')}</th>
+                <th>{tr('Status', 'Status')}</th>
                 <th />
               </tr>
             </thead>
@@ -154,11 +172,11 @@ export default function ResellerVouchers() {
                       <span className="font-mono text-xs font-bold text-ink-800">{voucher.code}</span>
                       <button
                         type="button"
-                        title="Salin kode"
+                        title={tr('Salin kode', 'Copy code')}
                         className="text-ink-400 hover:text-brand-600"
                         onClick={() => copy(voucher.code)}
                       >
-                        {copied === voucher.code ? <span className="text-[10px] text-emerald-600">tersalin</span> : <Copy size={13} />}
+                        {copied === voucher.code ? <span className="text-[10px] text-emerald-600">{tr('tersalin', 'copied')}</span> : <Copy size={13} />}
                       </button>
                     </div>
                     {voucher.note ? <p className="mt-0.5 text-[11px] text-ink-400">{voucher.note}</p> : null}
@@ -167,22 +185,22 @@ export default function ResellerVouchers() {
                     {voucher.packageName}
                     {voucher.durationDays || voucher.attemptLimit ? (
                       <span className="block text-[11px] text-ink-400">
-                        {voucher.durationDays ? `${voucher.durationDays} hari` : 'durasi paket'}
+                        {voucher.durationDays ? tr(`${voucher.durationDays} hari`, `${voucher.durationDays} days`) : tr('durasi paket', 'package duration')}
                         {' · '}
-                        {voucher.attemptLimit ? `${voucher.attemptLimit}×` : 'kuota paket'}
+                        {voucher.attemptLimit ? `${voucher.attemptLimit}×` : tr('kuota paket', 'package quota')}
                       </span>
                     ) : null}
                   </td>
                   <td className="text-xs">
                     {voucher.usedCount} / {voucher.maxUses}
-                    <span className="block text-[10px] text-ink-400">{voucher.redemptionCount} peserta</span>
+                    <span className="block text-[10px] text-ink-400">{voucher.redemptionCount} {tr('peserta', 'students')}</span>
                   </td>
                   <td className="text-xs text-ink-500">
-                    {voucher.expiresAt ? new Date(voucher.expiresAt).toLocaleDateString('id-ID') : 'Selamanya'}
+                    {voucher.expiresAt ? new Date(voucher.expiresAt).toLocaleDateString(lang === 'en' ? 'en-US' : 'id-ID') : tr('Selamanya', 'Never')}
                   </td>
                   <td>
                     <Badge tone={voucher.status === 'active' ? 'green' : 'slate'}>
-                      {voucher.status === 'active' ? 'Aktif' : 'Nonaktif'}
+                      {voucher.status === 'active' ? tr('Aktif', 'Active') : tr('Nonaktif', 'Disabled')}
                     </Badge>
                   </td>
                   <td>
@@ -192,7 +210,7 @@ export default function ResellerVouchers() {
                       disabled={toggle.isPending}
                       onClick={() => toggle.mutate(voucher)}
                     >
-                      {voucher.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
+                      {voucher.status === 'active' ? tr('Nonaktifkan', 'Disable') : tr('Aktifkan', 'Enable')}
                     </Button>
                   </td>
                 </tr>
@@ -203,8 +221,11 @@ export default function ResellerVouchers() {
       ) : vouchers.isLoading ? null : (
         <div className="mt-5">
           <EmptyState
-            title="Belum ada voucher akses"
-            description="Buat batch kode pertama — misalnya 10 kode untuk peserta yang membayar transfer bank."
+            title={tr('Belum ada voucher akses', 'No access vouchers yet')}
+            description={tr(
+              'Buat batch kode pertama — misalnya 10 kode untuk peserta yang membayar transfer bank.',
+              'Create your first batch — e.g. 10 codes for students paying by bank transfer.',
+            )}
             action={
               <Button
                 onClick={() => {
@@ -212,7 +233,7 @@ export default function ResellerVouchers() {
                   setOpen(true)
                 }}
               >
-                <Ticket size={15} /> Buat voucher
+                <Ticket size={15} /> {tr('Buat voucher', 'Create vouchers')}
               </Button>
             }
           />
@@ -222,22 +243,24 @@ export default function ResellerVouchers() {
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title="Buat voucher akses"
+        title={tr('Buat voucher akses', 'Create access vouchers')}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setOpen(false)}>Batal</Button>
+            <Button variant="ghost" onClick={() => setOpen(false)}>{tr('Batal', 'Cancel')}</Button>
             <Button disabled={create.isPending || !form.packageId} onClick={() => create.mutate()}>
               {create.isPending ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-              Buat {Number(form.count) > 1 ? `${Number(form.count)} kode` : 'kode'}
+              {Number(form.count) > 1
+                ? tr(`Buat ${Number(form.count)} kode`, `Create ${Number(form.count)} codes`)
+                : tr('Buat kode', 'Create code')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
           {error ? <Alert tone="error">{error}</Alert> : null}
-          <Field label="Paket yang dibuka">
+          <Field label={tr('Paket yang dibuka', 'Package unlocked')}>
             <Select value={form.packageId} onChange={set('packageId')}>
-              <option value="">— Pilih paket —</option>
+              <option value="">{tr('— Pilih paket —', '— Select package —')}</option>
               {packageList.map((pkg) => (
                 <option key={pkg.id} value={pkg.id}>
                   {pkg.name} · {pkg.examTitle}
@@ -246,36 +269,44 @@ export default function ResellerVouchers() {
             </Select>
           </Field>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Jumlah kode" hint="Maks. 100 per batch.">
+            <Field label={tr('Jumlah kode', 'Number of codes')} hint={tr('Maks. 100 per batch.', 'Max. 100 per batch.')}>
               <Input type="number" min={1} max={100} value={form.count} onChange={set('count')} />
             </Field>
-            <Field label="Prefix kode" hint="Huruf/angka, maks. 10.">
+            <Field label={tr('Prefix kode', 'Code prefix')} hint={tr('Huruf/angka, maks. 10.', 'Letters/digits, max 10.')}>
               <Input value={form.prefix} onChange={set('prefix')} maxLength={10} placeholder="AKSES" />
             </Field>
-            <Field label="Kuota per kode" hint="Berapa siswa bisa memakai kode yang sama.">
+            <Field label={tr('Kuota per kode', 'Quota per code')} hint={tr('Berapa siswa bisa memakai kode yang sama.', 'How many students may use the same code.')}>
               <Input type="number" min={1} max={1000} value={form.maxUses} onChange={set('maxUses')} />
             </Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field
-              label="Masa berlaku (hari)"
-              hint={selectedPackage ? `Kosongkan = ikut paket (${selectedPackage.durationDays} hari)` : 'Kosongkan = ikut paket.'}
+              label={tr('Masa berlaku (hari)', 'Validity (days)')}
+              hint={
+                selectedPackage
+                  ? tr(`Kosongkan = ikut paket (${selectedPackage.durationDays} hari)`, `Leave empty = use package (${selectedPackage.durationDays} days)`)
+                  : tr('Kosongkan = ikut paket.', 'Leave empty = use package.')
+              }
             >
-              <Input type="number" min={1} value={form.durationDays} onChange={set('durationDays')} placeholder="Ikut paket" />
+              <Input type="number" min={1} value={form.durationDays} onChange={set('durationDays')} placeholder={tr('Ikut paket', 'Use package')} />
             </Field>
             <Field
-              label="Kuota percobaan"
-              hint={selectedPackage ? `Kosongkan = ikut paket (${selectedPackage.attemptLimit}×)` : 'Kosongkan = ikut paket.'}
+              label={tr('Kuota percobaan', 'Attempt quota')}
+              hint={
+                selectedPackage
+                  ? tr(`Kosongkan = ikut paket (${selectedPackage.attemptLimit}×)`, `Leave empty = use package (${selectedPackage.attemptLimit}×)`)
+                  : tr('Kosongkan = ikut paket.', 'Leave empty = use package.')
+              }
             >
-              <Input type="number" min={1} value={form.attemptLimit} onChange={set('attemptLimit')} placeholder="Ikut paket" />
+              <Input type="number" min={1} value={form.attemptLimit} onChange={set('attemptLimit')} placeholder={tr('Ikut paket', 'Use package')} />
             </Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Kode berlaku sampai" hint="Kosongkan jika selamanya.">
+            <Field label={tr('Kode berlaku sampai', 'Code valid until')} hint={tr('Kosongkan jika selamanya.', 'Leave empty for never.')}>
               <Input type="date" value={form.expiresAt} onChange={set('expiresAt')} />
             </Field>
-            <Field label="Catatan internal" hint="Opsional.">
-              <Input value={form.note} onChange={set('note')} maxLength={160} placeholder="Misal: kelas Agustus" />
+            <Field label={tr('Catatan internal', 'Internal note')} hint={tr('Opsional.', 'Optional.')}>
+              <Input value={form.note} onChange={set('note')} maxLength={160} placeholder={tr('Misal: kelas Agustus', 'e.g. August class')} />
             </Field>
           </div>
         </div>

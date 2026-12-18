@@ -9,6 +9,7 @@ import {
   ScrollText,
   Target,
   Wallet,
+  Webhook,
 } from 'lucide-react'
 import { AppShell, type NavItem } from '../../layouts/AppShell'
 import { useI18n } from '../../lib/i18n'
@@ -33,6 +34,7 @@ export function SuperLayout({
     { to: '/admin/pesanan', label: t('nav.orders'), icon: <CreditCard size={17} /> },
     { to: '/admin/payout', label: t('nav.payouts'), icon: <Wallet size={17} /> },
     { to: '/admin/monitoring', label: 'Monitoring ujian', icon: <Radio size={17} /> },
+    { to: '/admin/webhook', label: 'Webhook pembayaran', icon: <Webhook size={17} /> },
     { to: '/admin/langganan', label: 'Paket langganan', icon: <Sparkles size={17} /> },
     { to: '/admin/audit', label: t('nav.audit'), icon: <ScrollText size={17} /> },
   ]

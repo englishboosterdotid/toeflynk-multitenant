@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    name: Typecheck, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run build
+
+  smoke:
+    name: Migrate, seed, API smoke test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: toeflynk
+          POSTGRES_PASSWORD: toeflynk
+          POSTGRES_DB: toeflynk
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U toeflynk -d toeflynk"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://toeflynk:toeflynk@127.0.0.1:5432/toeflynk
+      SESSION_SECRET: ci-session-secret-change-me-please-32chars
+      CERT_HMAC_SECRET: ci-cert-secret-change-me-please-32chars
+      PUBLIC_BASE_URL: http://127.0.0.1:3000
+      PAYMENT_PROVIDER: mock
+      PORT: '3000'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run db:migrate
+      - run: bun run db:seed
+      - name: Start server and smoke test
+        run: |
+          node dist/server/index.js > server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health; then break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:3000/api/health | grep -q '"db":"up"'
+          curl -sf -X POST http://127.0.0.1:3000/api/auth/login \
+            -H 'content-type: application/json' \
+            -d '{"email":"owner@lpkcerdas.id","password":"Demo1234!"}' | grep -q '"ok":true'
+          echo "Smoke test OK"
+      - name: Upload server log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-log
+          path: server.log

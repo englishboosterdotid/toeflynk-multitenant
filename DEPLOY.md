@@ -305,7 +305,26 @@ Contoh cron harian pukul 02.00:
 0 2 * * * cd /opt/toeflynk && ./scripts/backup-db.sh /var/backups/toeflynk >> /var/log/toeflynk-backup.log 2>&1
 ```
 
-Salin file backup ke luar server (mis. bucket R2/S3 lewat `rclone`) minimal sekali sehari — backup yang hanya ada di server yang sama tidak melindungi dari kegagalan disk. Uji restore secara berkala di database terpisah.
+Salin file backup ke luar server (off-site) minimal sekali sehari — backup yang hanya ada di server yang sama tidak melindungi dari kegagalan disk.
+
+**Off-site otomatis** (pilih salah satu, set sebagai environment cron):
+
+```bash
+# Opsi A — rclone (mis. remote R2/S3 bernama "r2")
+export BACKUP_RCLONE_REMOTE="r2:toeflynk-backup"
+
+# Opsi B — AWS CLI (S3 atau R2 lewat endpoint S3-compatible)
+export BACKUP_S3_BUCKET="toeflynk-backup"
+export BACKUP_S3_ENDPOINT_URL="https://<ACCOUNT_ID>.r2.cloudflarestorage.com"   # kosongkan untuk AWS S3
+```
+
+Contoh cron dengan off-site + retensi 14 hari:
+
+```cron
+0 2 * * * cd /opt/toeflynk && BACKUP_RCLONE_REMOTE=r2:toeflynk-backup ./scripts/backup-db.sh /var/backups/toeflynk >> /var/log/toeflynk-backup.log 2>&1
+```
+
+Uji restore secara berkala di database terpisah (bukan produksi): `./scripts/restore-db.sh <file>`, lalu cek jumlah tenant/attempt dan login demo.
 
 ## Catatan skala
 

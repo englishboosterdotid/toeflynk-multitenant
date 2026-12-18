@@ -16,6 +16,7 @@
     "db:rescore": "bun run server/db/cli.ts rescore",
     "db:sweep": "bun run server/db/cli.ts sweep",
     "db:reset": "bun run server/db/cli.ts reset --yes",
+    "push:keys": "bun run scripts/generate-vapid-keys.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },
@@ -41,6 +42,7 @@
     "react-router-dom": "^7.2.0",
     "recharts": "^2.15.1",
     "tailwind-merge": "^3.0.1",
+    "web-push": "^4.0.0",
     "zod": "^3.24.2",
     "zustand": "^5.0.3"
   },
@@ -51,6 +53,7 @@
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",
+    "@types/web-push": "^3.6.4",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
     "drizzle-kit": "^0.30.4",

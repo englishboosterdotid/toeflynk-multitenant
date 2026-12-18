@@ -51,6 +51,7 @@ export default function ResellerAttempts() {
   const queryClient = useQueryClient()
   const [flaggedOnly, setFlaggedOnly] = useState(false)
   const [examFilter, setExamFilter] = useState('')
+  const [classFilter, setClassFilter] = useState('')
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<string | null>(null)
   const [reason, setReason] = useState('')
@@ -60,13 +61,18 @@ export default function ResellerAttempts() {
     queryKey: ['reseller-exams', slug],
     queryFn: () => api.get<{ exams: { id: string; title: string }[] }>(`/api/t/${slug}/admin/exams`),
   })
+  const classesQuery = useQuery({
+    queryKey: ['reseller-classes', slug],
+    queryFn: () => api.get<{ classes: { id: string; name: string }[] }>(`/api/t/${slug}/admin/classes`),
+  })
 
   const list = useQuery({
-    queryKey: ['reseller-attempts', slug, flaggedOnly, examFilter, page],
+    queryKey: ['reseller-attempts', slug, flaggedOnly, examFilter, classFilter, page],
     queryFn: () => {
       const params = new URLSearchParams()
       if (flaggedOnly) params.set('flagged', '1')
       if (examFilter) params.set('examId', examFilter)
+      if (classFilter) params.set('classId', classFilter)
       params.set('page', String(page))
       params.set('limit', '50')
       return api.get<{ attempts: AttemptRow[]; total: number; page: number; limit: number }>(
@@ -75,7 +81,10 @@ export default function ResellerAttempts() {
     },
   })
 
-  const exportQuery = examFilter ? `?examId=${encodeURIComponent(examFilter)}` : ''
+  const exportParams = new URLSearchParams()
+  if (examFilter) exportParams.set('examId', examFilter)
+  if (classFilter) exportParams.set('classId', classFilter)
+  const exportQuery = exportParams.toString() ? `?${exportParams.toString()}` : ''
 
   const detail = useQuery({
     queryKey: ['reseller-attempt', slug, selected],
@@ -126,6 +135,19 @@ export default function ResellerAttempts() {
             {(exams.data?.exams ?? []).map((exam) => (
               <option key={exam.id} value={exam.id}>
                 {exam.title}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter kelas"
+            className="input w-auto py-1.5 text-xs"
+            value={classFilter}
+            onChange={(e) => { setClassFilter(e.target.value); setPage(1) }}
+          >
+            <option value="">Semua kelas</option>
+            {(classesQuery.data?.classes ?? []).map((cls) => (
+              <option key={cls.id} value={cls.id}>
+                {cls.name}
               </option>
             ))}
           </select>
@@ -256,6 +278,9 @@ export default function ResellerAttempts() {
                     <div key={item.id} className="rounded-xl border border-ink-100 p-3">
                       <p className="text-xs font-semibold text-ink-700">#{item.position + 1} · {item.type}</p>
                       <p className="mt-1 line-clamp-2 text-xs text-ink-500">{item.stem}</p>
+                      {item.response?.audioUrl ? (
+                        <audio controls src={item.response.audioUrl} className="mt-2 w-full" />
+                      ) : null}
                       {item.response?.text ? (
                         <p className="mt-2 max-h-32 overflow-y-auto rounded-lg bg-ink-50 p-2 text-xs text-ink-600">{item.response.text}</p>
                       ) : null}

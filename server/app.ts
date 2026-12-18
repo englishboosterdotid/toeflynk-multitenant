@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { eq, sql } from 'drizzle-orm'
 import { config, hasR2 } from './config'
 import { mailProvider } from './services/mail'
+import { pushConfigured } from './services/push'
 import { whatsappProvider } from './services/whatsapp'
 import { stats as rateLimitStats } from './services/rate-limit'
 import { db } from './db/client'
@@ -17,6 +18,7 @@ import { authRoutes } from './routes/auth'
 import { integrationRoutes } from './routes/integrations'
 import { checkoutRoutes } from './routes/checkout'
 import { publicRoutes, verifyPageRoutes } from './routes/public'
+import { pushRoutes } from './routes/push'
 import { resellerRoutes } from './routes/reseller'
 import { studentRoutes } from './routes/student'
 import { superRoutes } from './routes/superadmin'
@@ -44,6 +46,7 @@ app.get('/api/health', async (c) => {
     tenants: row?.count ?? 0,
     mail: mailProvider(),
     whatsapp: whatsappProvider(),
+    push: pushConfigured() ? 'configured' : 'off',
     storage: hasR2 ? 'r2' : 'local',
     rateLimit: rateLimitStats().entries,
     time: new Date().toISOString(),
@@ -51,6 +54,7 @@ app.get('/api/health', async (c) => {
 })
 
 app.route('/api/auth', authRoutes)
+app.route('/api/push', pushRoutes)
 app.route('/api/public', publicRoutes)
 app.route('/api/webhooks', webhookRoutes)
 app.use('/api/t/:slug/*', resolveTenant, resolveMembership)

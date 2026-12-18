@@ -67,6 +67,7 @@ export default function ResellerResultsReport() {
   const { t } = useI18n()
   const [params, setParams] = useSearchParams()
   const examId = params.get('examId') ?? ''
+  const classId = params.get('classId') ?? ''
 
   const tenant = useQuery({
     queryKey: ['public-tenant', slug],
@@ -76,16 +77,25 @@ export default function ResellerResultsReport() {
     queryKey: ['reseller-exams', slug],
     queryFn: () => api.get<{ exams: { id: string; title: string; examType: string }[] }>(`/api/t/${slug}/admin/exams`),
   })
+  const classesQuery = useQuery({
+    queryKey: ['reseller-classes', slug],
+    queryFn: () => api.get<{ classes: { id: string; name: string }[] }>(`/api/t/${slug}/admin/classes`),
+  })
+  const reportParams = new URLSearchParams()
+  if (examId) reportParams.set('examId', examId)
+  if (classId) reportParams.set('classId', classId)
+  const reportQuery = reportParams.toString() ? `?${reportParams.toString()}` : ''
+
   const report = useQuery({
-    queryKey: ['reseller-results', slug, examId],
-    queryFn: () =>
-      api.get<ReportResponse>(`/api/t/${slug}/admin/results${examId ? `?examId=${encodeURIComponent(examId)}` : ''}`),
+    queryKey: ['reseller-results', slug, examId, classId],
+    queryFn: () => api.get<ReportResponse>(`/api/t/${slug}/admin/results${reportQuery}`),
   })
 
   const rows = report.data?.results ?? []
   const summary = report.data?.summary
   const selectedExam = exams.data?.exams.find((exam) => exam.id === examId)
-  const exportQuery = examId ? `?examId=${encodeURIComponent(examId)}` : ''
+  const selectedClass = classesQuery.data?.classes.find((cls) => cls.id === classId)
+  const exportQuery = reportQuery
   const avgLabel = selectedExam?.examType === 'ielts_academic' && summary ? (summary.average / 10).toFixed(1) : (summary?.average ?? 0)
 
   return (
@@ -108,12 +118,35 @@ export default function ResellerResultsReport() {
             aria-label="Filter ujian"
             className="input w-auto py-1.5 text-xs"
             value={examId}
-            onChange={(event) => setParams(event.target.value ? { examId: event.target.value } : {})}
+            onChange={(event) => {
+              const next = new URLSearchParams(params)
+              if (event.target.value) next.set('examId', event.target.value)
+              else next.delete('examId')
+              setParams(next)
+            }}
           >
             <option value="">Semua ujian</option>
             {(exams.data?.exams ?? []).map((exam) => (
               <option key={exam.id} value={exam.id}>
                 {exam.title}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter kelas"
+            className="input w-auto py-1.5 text-xs"
+            value={classId}
+            onChange={(event) => {
+              const next = new URLSearchParams(params)
+              if (event.target.value) next.set('classId', event.target.value)
+              else next.delete('classId')
+              setParams(next)
+            }}
+          >
+            <option value="">Semua kelas</option>
+            {(classesQuery.data?.classes ?? []).map((cls) => (
+              <option key={cls.id} value={cls.id}>
+                {cls.name}
               </option>
             ))}
           </select>
@@ -132,7 +165,8 @@ export default function ResellerResultsReport() {
             <p className="text-xs font-bold uppercase tracking-wider text-brand-600">{tenant.data?.tenant.name ?? slug}</p>
             <h1 className="mt-1 text-2xl font-extrabold">Laporan Hasil Ujian</h1>
             <p className="mt-1 text-sm text-ink-500">
-              {selectedExam ? selectedExam.title : 'Semua ujian'} · dicetak {formatDateTime(new Date().toISOString())}
+              {selectedExam ? selectedExam.title : 'Semua ujian'}
+              {selectedClass ? ` · Kelas ${selectedClass.name}` : ''} · dicetak {formatDateTime(new Date().toISOString())}
             </p>
           </div>
           <p className="text-[11px] text-ink-400">Dokumen ini dihasilkan otomatis oleh Toeflynk.</p>
