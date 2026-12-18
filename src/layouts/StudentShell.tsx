@@ -85,7 +85,7 @@ export function StudentShell({
                 `flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${isActive ? 'bg-brand-50 text-brand-700' : 'text-ink-500 hover:bg-ink-50'}`
               }
             >
-              <RotateCcw size={15} /> Refund
+              <RotateCcw size={15} /> {t('nav.refund')}
             </NavLink>
           </nav>
 

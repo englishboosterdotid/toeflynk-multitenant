@@ -50,7 +50,7 @@ export function ResellerLayout({
     { to: `${base}/siswa`, label: t('nav.students'), icon: <Users size={17} /> },
     { to: `${base}/kelas`, label: 'Kelas', icon: <School size={17} /> },
     { to: `${base}/pesanan`, label: t('nav.orders'), icon: <CreditCard size={17} /> },
-    { to: `${base}/refund`, label: 'Pengajuan refund', icon: <RotateCcw size={17} /> },
+    { to: `${base}/refund`, label: t('nav.refunds'), icon: <RotateCcw size={17} /> },
     { to: `${base}/saldo`, label: t('nav.ledger'), icon: <Wallet size={17} /> },
     { to: `${base}/attempt`, label: t('reseller.attempts'), icon: <BarChart3 size={17} /> },
     { to: `${base}/sertifikat`, label: t('reseller.certificates'), icon: <FileBadge size={17} /> },

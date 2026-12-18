@@ -115,7 +115,7 @@ export default function ResellerLedger() {
                 ) : null}
               </tbody>
             </table>
-            <Pager page={page} total={ledger.data?.total ?? 0} limit={50} onPage={setPage} label="transaksi" />
+            <Pager page={page} total={ledger.data?.total ?? 0} limit={50} onPage={setPage} label="transaksi" labelEn="transactions" />
           </div>
         </div>
       </div>

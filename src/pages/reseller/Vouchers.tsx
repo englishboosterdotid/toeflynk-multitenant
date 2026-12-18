@@ -244,7 +244,8 @@ export default function ResellerVouchers() {
             total={vouchers.data?.total ?? 0}
             limit={50}
             onPage={setPage}
-            label={tr('voucher', 'vouchers')}
+            label="voucher"
+            labelEn="vouchers"
           />
         </div>
       ) : vouchers.isLoading ? null : (

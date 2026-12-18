@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, Printer, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Spinner, StatusBadge } from '../../components/ui'
+import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Pager, Spinner, StatusBadge } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { dateTime } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
@@ -114,7 +114,6 @@ export default function ResellerAttempts() {
 
   const rows = list.data?.attempts ?? []
   const total = list.data?.total ?? rows.length
-  const totalPages = Math.max(1, Math.ceil(total / 50))
   const manualItems = (detail.data?.items ?? []).filter((i) => i.type === 'essay' || i.type === 'speaking')
 
   return (
@@ -216,21 +215,8 @@ export default function ResellerAttempts() {
       )}
 
       {total > 50 ? (
-        <div className="mt-4 flex items-center justify-between gap-3 text-xs text-ink-500">
-          <span>
-            Menampilkan {(page - 1) * 50 + 1}–{Math.min(page * 50, total)} dari {total} attempt
-          </span>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-              Sebelumnya
-            </Button>
-            <span className="font-semibold text-ink-600">
-              {page} / {totalPages}
-            </span>
-            <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
-              Berikutnya
-            </Button>
-          </div>
+        <div className="mt-4 card overflow-hidden">
+          <Pager page={page} total={total} limit={50} onPage={setPage} label="attempt" labelEn="attempts" />
         </div>
       ) : null}
 

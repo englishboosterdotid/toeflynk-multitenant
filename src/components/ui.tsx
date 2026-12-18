@@ -1,6 +1,7 @@
 import { Eye, EyeOff, X } from 'lucide-react'
 import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import { twMerge } from 'tailwind-merge'
+import { useTr } from '../lib/i18n'
 
 export function Button({
   variant = 'primary',
@@ -217,22 +218,25 @@ export function Pager({
   limit,
   onPage,
   label = 'data',
+  labelEn = 'items',
 }: {
   page: number
   total: number
   limit: number
   onPage: (page: number) => void
   label?: string
+  labelEn?: string
 }) {
+  const tr = useTr()
   const totalPages = Math.max(1, Math.ceil(total / limit))
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 px-4 py-3 text-xs text-ink-500">
       <span>
-        Menampilkan {(page - 1) * limit + 1}–{Math.min(page * limit, total)} dari {total} {label}
+        {tr('Menampilkan', 'Showing')} {(page - 1) * limit + 1}–{Math.min(page * limit, total)} {tr('dari', 'of')} {total} {tr(label, labelEn)}
       </span>
       <div className="flex items-center gap-2">
         <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={page <= 1} onClick={() => onPage(Math.max(1, page - 1))}>
-          Sebelumnya
+          {tr('Sebelumnya', 'Previous')}
         </Button>
         <span className="font-semibold text-ink-700">{page} / {totalPages}</span>
         <Button
@@ -241,7 +245,7 @@ export function Pager({
           disabled={page >= totalPages}
           onClick={() => onPage(Math.min(totalPages, page + 1))}
         >
-          Berikutnya
+          {tr('Berikutnya', 'Next')}
         </Button>
       </div>
     </div>

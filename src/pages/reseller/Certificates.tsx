@@ -19,7 +19,7 @@ import {
 } from '../../components/ui'
 import { api, uploadFile } from '../../lib/api'
 import { dateOnly } from '../../lib/format'
-import { useI18n } from '../../lib/i18n'
+import { useI18n, useTr } from '../../lib/i18n'
 import { ResellerLayout } from './ResellerLayout'
 
 interface CertificateRow {
@@ -59,6 +59,7 @@ interface TemplateData {
 export default function ResellerCertificates() {
   const { slug = '' } = useParams()
   const { t } = useI18n()
+  const tr = useTr()
   const queryClient = useQueryClient()
 
   const [tab, setTab] = useState<'list' | 'template'>('list')
@@ -172,7 +173,12 @@ export default function ResellerCertificates() {
         {tab === 'list' ? (
           <div className="relative w-full max-w-xs">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
-            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama atau nomor seri…" className="pl-9" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={tr('Cari nama atau nomor seri…', 'Search name or serial number…')}
+              className="pl-9"
+            />
           </div>
         ) : null}
       </div>
@@ -386,7 +392,7 @@ export default function ResellerCertificates() {
               ))}
             </tbody>
           </table>
-          <Pager page={page} total={data?.total ?? 0} limit={50} onPage={setPage} label="sertifikat" />
+          <Pager page={page} total={data?.total ?? 0} limit={50} onPage={setPage} label="sertifikat" labelEn="certificates" />
         </div>
       )}
 

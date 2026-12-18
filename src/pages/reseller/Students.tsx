@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
+import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Pager, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
 import { api } from '../../lib/api'
 import { dateOnly, dateTime, idr, initials } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
@@ -271,7 +271,6 @@ export default function ResellerStudents() {
 
   const students = useMemo(() => data?.students ?? [], [data])
   const total = data?.total ?? students.length
-  const totalPages = Math.max(1, Math.ceil(total / 50))
 
   if (isLoading) return <Spinner label={t('common.loading')} />
 
@@ -425,21 +424,8 @@ export default function ResellerStudents() {
       )}
 
       {total > 50 ? (
-        <div className="mt-4 flex items-center justify-between gap-3 text-xs text-ink-500">
-          <span>
-            Menampilkan {(page - 1) * 50 + 1}–{Math.min(page * 50, total)} dari {total} peserta
-          </span>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-              Sebelumnya
-            </Button>
-            <span className="font-semibold text-ink-600">
-              {page} / {totalPages}
-            </span>
-            <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
-              Berikutnya
-            </Button>
-          </div>
+        <div className="mt-4 card overflow-hidden">
+          <Pager page={page} total={total} limit={50} onPage={setPage} label="peserta" labelEn="students" />
         </div>
       ) : null}
 

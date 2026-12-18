@@ -5,7 +5,7 @@ import { useParams } from 'react-router-dom'
 import { Alert, Button, Field, Input, Pager, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
 import { api, uploadFile } from '../../lib/api'
 import { dateTime } from '../../lib/format'
-import { useI18n } from '../../lib/i18n'
+import { useI18n, useTr } from '../../lib/i18n'
 import { ResellerLayout } from './ResellerLayout'
 
 interface TenantPayload {
@@ -288,6 +288,7 @@ interface EmailLogRow {
 
 /** Riwayat email tenant — tanpa isi email, cukup untuk menjawab pertanyaan siswa. */
 function EmailLogCard({ slug }: { slug: string }) {
+  const tr = useTr()
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -320,7 +321,12 @@ function EmailLogCard({ slug }: { slug: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari penerima/subjek…" className="w-48" />
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={tr('Cari penerima/subjek…', 'Search recipient/subject…')}
+            className="w-48"
+          />
           <span className="text-[11px] text-ink-400">{data?.total ?? 0} email</span>
         </div>
       </div>
@@ -356,7 +362,7 @@ function EmailLogCard({ slug }: { slug: string }) {
               ))}
             </tbody>
           </table>
-          <Pager page={page} total={data?.total ?? 0} limit={50} onPage={setPage} label="email" />
+          <Pager page={page} total={data?.total ?? 0} limit={50} onPage={setPage} label="email" labelEn="emails" />
         </div>
       )}
     </div>

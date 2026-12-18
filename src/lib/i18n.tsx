@@ -20,6 +20,7 @@ const id = {
     settings: 'Pengaturan', overview: 'Ringkasan', tenants: 'Reseller', templates: 'Template Ujian',
     bank: 'Bank Soal', scoring: 'Konversi Skor', audit: 'Audit', backToSite: 'Lihat Situs',
     studentArea: 'Area Siswa', adminArea: 'Panel Reseller', superArea: 'Panel Platform',
+    refund: 'Refund', refunds: 'Pengajuan refund',
   },
   auth: {
     loginTitle: 'Masuk ke akun Anda', loginSubtitle: 'Kelola simulasi, siswa, dan sertifikat.',
@@ -137,6 +138,7 @@ const en: typeof id = {
     settings: 'Settings', overview: 'Overview', tenants: 'Resellers', templates: 'Exam templates',
     bank: 'Question bank', scoring: 'Score conversion', audit: 'Audit', backToSite: 'View site',
     studentArea: 'Student area', adminArea: 'Reseller panel', superArea: 'Platform panel',
+    refund: 'Refund', refunds: 'Refund requests',
   },
   auth: {
     loginTitle: 'Sign in to your account', loginSubtitle: 'Manage simulations, students, and certificates.',

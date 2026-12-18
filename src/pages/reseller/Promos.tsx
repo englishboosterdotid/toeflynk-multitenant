@@ -5,6 +5,7 @@ import { useParams } from 'react-router-dom'
 import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Pager, Select, Spinner } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { idr } from '../../lib/format'
+import { useTr } from '../../lib/i18n'
 import { ResellerLayout } from './ResellerLayout'
 
 interface Promo {
@@ -35,6 +36,7 @@ const emptyForm = {
 
 export default function ResellerPromos() {
   const { slug = '' } = useParams()
+  const tr = useTr()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(emptyForm)
@@ -103,7 +105,12 @@ export default function ResellerPromos() {
           Kode berlaku untuk tenant ini saja. Komisi dihitung setelah diskon.
         </p>
         <div className="flex items-center gap-2">
-          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari kode…" className="w-44" />
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={tr('Cari kode…', 'Search code…')}
+            className="w-44"
+          />
           <Button onClick={() => { setError(''); setOpen(true) }}>
             <Plus size={16} /> Buat kode
           </Button>
@@ -183,7 +190,7 @@ export default function ResellerPromos() {
               ))}
             </tbody>
           </table>
-          <Pager page={page} total={promos.data?.total ?? 0} limit={50} onPage={setPage} label="kode promo" />
+          <Pager page={page} total={promos.data?.total ?? 0} limit={50} onPage={setPage} label="kode promo" labelEn="promo codes" />
         </div>
       ) : promos.isLoading ? null : (
         <div className="mt-5">

@@ -5,6 +5,7 @@ import { useParams } from 'react-router-dom'
 import { Alert, Badge, Button, EmptyState, Field, Input, Pager, Spinner, Textarea } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { dateTime, idr } from '../../lib/format'
+import { useTr } from '../../lib/i18n'
 import { ResellerLayout } from './ResellerLayout'
 
 interface RefundRow {
@@ -25,6 +26,7 @@ type StatusFilter = 'all' | 'pending' | 'approved' | 'rejected'
 
 export default function ResellerRefunds() {
   const { slug = '' } = useParams()
+  const tr = useTr()
   const queryClient = useQueryClient()
   const [page, setPage] = useState(1)
   const [status, setStatus] = useState<StatusFilter>('all')
@@ -66,14 +68,19 @@ export default function ResellerRefunds() {
       setError('')
       queryClient.invalidateQueries({ queryKey: ['reseller-refunds', slug] })
     },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Gagal memproses pengajuan'),
+    onError: (err) =>
+      setError(err instanceof ApiError ? err.message : tr('Gagal memproses pengajuan', 'Failed to process the request')),
   })
 
   const counts = refunds.data?.counts ?? { all: 0, pending: 0, approved: 0, rejected: 0 }
   const rows = refunds.data?.refunds ?? []
 
   return (
-    <ResellerLayout slug={slug} title="Pengajuan refund" subtitle="Tinjau permintaan pengembalian dana dari peserta.">
+    <ResellerLayout
+      slug={slug}
+      title={tr('Pengajuan refund', 'Refund requests')}
+      subtitle={tr('Tinjau permintaan pengembalian dana dari peserta.', 'Review refund requests submitted by students.')}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-1 rounded-xl bg-ink-100 p-1">
           {(['all', 'pending', 'approved', 'rejected'] as StatusFilter[]).map((id) => (
@@ -82,31 +89,46 @@ export default function ResellerRefunds() {
               onClick={() => { setStatus(id); setPage(1) }}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${status === id ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500'}`}
             >
-              {id === 'all' ? 'Semua' : id === 'pending' ? 'Menunggu' : id === 'approved' ? 'Disetujui' : 'Ditolak'} ({counts[id]})
+              {id === 'all'
+                ? tr('Semua', 'All')
+                : id === 'pending'
+                  ? tr('Menunggu', 'Pending')
+                  : id === 'approved'
+                    ? tr('Disetujui', 'Approved')
+                    : tr('Ditolak', 'Rejected')}{' '}
+              ({counts[id]})
             </button>
           ))}
         </div>
-        <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari invoice/email…" className="w-56" />
+        <Input
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder={tr('Cari invoice/email…', 'Search invoice/email…')}
+          className="w-56"
+        />
       </div>
 
       {error ? <div className="mt-4"><Alert tone="error">{error}</Alert></div> : null}
 
       <div className="card mt-4">
         {refunds.isLoading ? (
-          <Spinner label="Memuat pengajuan…" />
+          <Spinner label={tr('Memuat pengajuan…', 'Loading requests…')} />
         ) : rows.length === 0 ? (
-          <EmptyState title="Belum ada pengajuan refund" description="Permintaan dari peserta akan muncul di sini." />
+          <EmptyState
+            title={tr('Belum ada pengajuan refund', 'No refund requests yet')}
+            description={tr('Permintaan dari peserta akan muncul di sini.', 'Requests from students will appear here.')}
+          />
         ) : (
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th>Invoice</th>
-                  <th>Peserta</th>
-                  <th>Alasan</th>
-                  <th>Nominal</th>
-                  <th>Status</th>
-                  <th>Aksi</th>
+                  <th>{tr('Invoice', 'Invoice')}</th>
+                  <th>{tr('Peserta', 'Student')}</th>
+                  <th>{tr('Alasan', 'Reason')}</th>
+                  <th>{tr('Nominal', 'Amount')}</th>
+                  <th>{tr('Status', 'Status')}</th>
+                  <th>{tr('Aksi', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -118,7 +140,11 @@ export default function ResellerRefunds() {
                     <td className="whitespace-nowrap text-xs">{idr(row.amountIdr)}</td>
                     <td>
                       <Badge tone={row.status === 'approved' ? 'green' : row.status === 'rejected' ? 'red' : 'amber'}>
-                        {row.status === 'approved' ? 'Disetujui' : row.status === 'rejected' ? 'Ditolak' : 'Menunggu'}
+                        {row.status === 'approved'
+                          ? tr('Disetujui', 'Approved')
+                          : row.status === 'rejected'
+                            ? tr('Ditolak', 'Rejected')
+                            : tr('Menunggu', 'Pending')}
                       </Badge>
                     </td>
                     <td>
@@ -133,7 +159,7 @@ export default function ResellerRefunds() {
                               setActing(row)
                             }}
                           >
-                            Tinjau
+                            {tr('Tinjau', 'Review')}
                           </Button>
                         </div>
                       ) : (
@@ -144,7 +170,7 @@ export default function ResellerRefunds() {
                 ))}
               </tbody>
             </table>
-            <Pager page={page} total={refunds.data?.total ?? 0} limit={50} onPage={setPage} label="pengajuan" />
+            <Pager page={page} total={refunds.data?.total ?? 0} limit={50} onPage={setPage} label="pengajuan" labelEn="requests" />
           </div>
         )}
       </div>
@@ -152,31 +178,37 @@ export default function ResellerRefunds() {
       {acting ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-ink-900/40 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-            <h2 className="text-base font-bold">Tinjau pengajuan refund</h2>
+            <h2 className="text-base font-bold">{tr('Tinjau pengajuan refund', 'Review refund request')}</h2>
             <p className="mt-1 text-xs text-ink-500">{acting.invoiceNo} · {acting.name} · {idr(acting.amountIdr)}</p>
             <p className="mt-3 rounded-xl bg-ink-50 p-3 text-xs text-ink-600">{acting.reason}</p>
             <div className="mt-4">
-              <Field label="Catatan peninjauan" hint="Wajib untuk penolakan, opsional untuk persetujuan.">
+              <Field
+                label={tr('Catatan peninjauan', 'Review note')}
+                hint={tr('Wajib untuk penolakan, opsional untuk persetujuan.', 'Required when rejecting, optional when approving.')}
+              >
                 <Textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} maxLength={500} />
               </Field>
             </div>
             <p className="mt-3 text-[11px] text-ink-500">
-              Menyetujui akan menandai pesanan sebagai refunded dan mencabut akses serta sertifikat terkait.
+              {tr(
+                'Menyetujui akan menandai pesanan sebagai refunded dan mencabut akses serta sertifikat terkait.',
+                'Approving marks the order as refunded and revokes the related access and certificate.',
+              )}
             </p>
             <div className="mt-5 flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setActing(null)}>Batal</Button>
+              <Button variant="ghost" onClick={() => setActing(null)}>{tr('Batal', 'Cancel')}</Button>
               <Button
                 variant="danger"
                 disabled={note.trim().length < 3 || decide.isPending}
                 onClick={() => decide.mutate({ id: acting.id, decision: 'reject', reviewNote: note.trim() })}
               >
-                <X size={14} /> Tolak
+                <X size={14} /> {tr('Tolak', 'Reject')}
               </Button>
               <Button
                 disabled={decide.isPending}
                 onClick={() => decide.mutate({ id: acting.id, decision: 'approve', reviewNote: note.trim() })}
               >
-                <Check size={14} /> Setujui
+                <Check size={14} /> {tr('Setujui', 'Approve')}
               </Button>
             </div>
           </div>
