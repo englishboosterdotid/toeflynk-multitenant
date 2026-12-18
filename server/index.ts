@@ -6,6 +6,7 @@ import { runMigrations } from './db/migrate'
 import { sweepExpiredOrders, sweepExpiredSubscriptions } from './services/maintenance'
 import { purgeSentMails, retryFailedMails } from './services/mail'
 import { sendPendingOrderReminders } from './services/order-reminders'
+import { sendExamStartReminders } from './services/exam-reminders'
 import { expireSubscriptionOrders } from './services/subscriptions'
 import { deactivateExpiredSubscriptions, ensureTiers } from './services/tiers'
 import { retryFailedWebhooks } from './services/webhooks-out'
@@ -72,6 +73,16 @@ const reminderWorker = setInterval(() => {
 }, 5 * 60_000)
 reminderWorker.unref()
 
+/** Pengingat ujian yang akan dibuka (≤ 65 menit lagi) untuk peserta terkait. */
+const examReminderWorker = setInterval(() => {
+  sendExamStartReminders()
+    .then(({ reminded }) => {
+      if (reminded > 0) console.log(`✓ ${reminded} pengingat jadwal ujian dikirim`)
+    })
+    .catch((error) => console.error('✗ worker pengingat ujian gagal:', error))
+}, 5 * 60_000)
+examReminderWorker.unref()
+
 // Tautan reset kata sandi ada di isi email — buang baris lama yang sudah terkirim.
 void purgeSentMails().catch((error) => console.error('✗ purge email gagal:', error))
 
@@ -80,6 +91,7 @@ const shutdown = async () => {
   clearInterval(mailWorker)
   clearInterval(webhookWorker)
   clearInterval(reminderWorker)
+  clearInterval(examReminderWorker)
   server.close()
   await sql.end({ timeout: 5 })
   process.exit(0)

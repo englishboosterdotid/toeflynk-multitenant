@@ -285,4 +285,10 @@ export function useI18n() {
   return ctx
 }
 
+/** Penerjemah ringkas per halaman: tr('Teks Indonesia', 'English text'). */
+export function useTr() {
+  const { lang } = useI18n()
+  return (id: string, en: string) => (lang === 'en' ? en : id)
+}
+
 export const locale = (lang: Lang) => (lang === 'en' ? 'en-US' : 'id-ID')

@@ -1115,6 +1115,22 @@ export const classExams = pgTable(
   }),
 )
 
+/** Jejak pengingat "ujian akan dibuka" agar tidak dikirim dua kali per peserta. */
+export const examReminders = pgTable(
+  'exam_reminders',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    examId: text('exam_id').notNull(),
+    userId: text('user_id').notNull(),
+    createdAt: created,
+  },
+  (t) => ({
+    uniq: uniqueIndex('exam_reminders_uniq').on(t.examId, t.userId),
+    examIdx: index('exam_reminders_exam_idx').on(t.examId),
+  }),
+)
+
 /** Langganan Web Push perangkat pengguna (PWA). */
 export const pushSubscriptions = pgTable(
   'push_subscriptions',

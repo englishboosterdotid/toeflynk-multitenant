@@ -5,6 +5,7 @@ import { useParams } from 'react-router-dom'
 import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Spinner, Textarea } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { dateTime } from '../../lib/format'
+import { useI18n, useTr } from '../../lib/i18n'
 import { ResellerLayout } from './ResellerLayout'
 
 interface ClassRow {
@@ -36,6 +37,8 @@ interface ExamOption {
 
 export default function ResellerClasses() {
   const { slug = '' } = useParams()
+  const { t } = useI18n()
+  const tr = useTr()
   const queryClient = useQueryClient()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
@@ -76,26 +79,30 @@ export default function ResellerClasses() {
   }
 
   const create = useMutation({
-    mutationFn: () => api.post<{ class: ClassRow }>(`/api/t/${slug}/admin/classes`, { name: form.name.trim(), description: form.description.trim() || undefined }),
+    mutationFn: () =>
+      api.post<{ class: ClassRow }>(`/api/t/${slug}/admin/classes`, {
+        name: form.name.trim(),
+        description: form.description.trim() || undefined,
+      }),
     onSuccess: (data) => {
       setCreateOpen(false)
       setForm({ name: '', description: '' })
       setError('')
-      setNotice(`Kelas ${data.class.name} dibuat.`)
+      setNotice(tr(`Kelas ${data.class.name} dibuat.`, `Class ${data.class.name} created.`))
       void queryClient.invalidateQueries({ queryKey: ['reseller-classes', slug] })
       if (data.class?.id) setSelectedId(data.class.id)
     },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Gagal membuat kelas'),
+    onError: (err) => setError(err instanceof ApiError ? err.message : tr('Gagal membuat kelas', 'Failed to create class')),
   })
 
   const removeClass = useMutation({
     mutationFn: () => api.del(`/api/t/${slug}/admin/classes/${selectedId}`),
     onSuccess: () => {
       setSelectedId(null)
-      setNotice('Kelas dihapus.')
+      setNotice(tr('Kelas dihapus.', 'Class deleted.'))
       void queryClient.invalidateQueries({ queryKey: ['reseller-classes', slug] })
     },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Gagal menghapus kelas'),
+    onError: (err) => setError(err instanceof ApiError ? err.message : tr('Gagal menghapus kelas', 'Failed to delete class')),
   })
 
   const addMember = useMutation({
@@ -104,13 +111,13 @@ export default function ResellerClasses() {
       setAddStudentId('')
       invalidate()
     },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Gagal menambah anggota'),
+    onError: (err) => setError(err instanceof ApiError ? err.message : tr('Gagal menambah anggota', 'Failed to add member')),
   })
 
   const removeMember = useMutation({
     mutationFn: (userId: string) => api.del(`/api/t/${slug}/admin/classes/${selectedId}/members/${userId}`),
     onSuccess: invalidate,
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Gagal mengeluarkan anggota'),
+    onError: (err) => setError(err instanceof ApiError ? err.message : tr('Gagal mengeluarkan anggota', 'Failed to remove member')),
   })
 
   const assignExam = useMutation({
@@ -119,7 +126,7 @@ export default function ResellerClasses() {
         ? api.post(`/api/t/${slug}/admin/classes/${selectedId}/exams`, { examId })
         : api.del(`/api/t/${slug}/admin/classes/${selectedId}/exams/${examId}`),
     onSuccess: invalidate,
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Gagal mengubah ujian kelas'),
+    onError: (err) => setError(err instanceof ApiError ? err.message : tr('Gagal mengubah ujian kelas', 'Failed to update class exams')),
   })
 
   const selected = classes.find((row) => row.id === selectedId) ?? null
@@ -129,7 +136,11 @@ export default function ResellerClasses() {
   const examIds = new Set(detailData?.examIds ?? [])
 
   return (
-    <ResellerLayout slug={slug} title="Kelas" subtitle="Kelompokkan peserta, atur ujian per kelas, dan filter laporan.">
+    <ResellerLayout
+      slug={slug}
+      title={tr('Kelas', 'Classes')}
+      subtitle={tr('Kelompokkan peserta, atur ujian per kelas, dan filter laporan.', 'Group students, assign exams per class, and filter reports.')}
+    >
       {notice ? (
         <div className="mb-4">
           <Alert tone="success">{notice}</Alert>
@@ -144,18 +155,18 @@ export default function ResellerClasses() {
       <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold uppercase tracking-wide text-ink-500">Daftar kelas</h2>
+            <h2 className="text-sm font-bold uppercase tracking-wide text-ink-500">{tr('Daftar kelas', 'Class list')}</h2>
             <Button className="px-3 py-1.5 text-xs" onClick={() => { setError(''); setCreateOpen(true) }}>
-              <Plus size={14} /> Buat kelas
+              <Plus size={14} /> {tr('Buat kelas', 'New class')}
             </Button>
           </div>
           {list.isLoading ? (
             <Spinner />
           ) : classes.length === 0 ? (
             <EmptyState
-              title="Belum ada kelas"
-              description="Buat kelas untuk mengelompokkan peserta, misalnya per angkatan atau program."
-              action={<Button onClick={() => setCreateOpen(true)}><Plus size={15} /> Buat kelas</Button>}
+              title={tr('Belum ada kelas', 'No classes yet')}
+              description={tr('Buat kelas untuk mengelompokkan peserta, misalnya per angkatan atau program.', 'Create classes to group students, e.g. by cohort or programme.')}
+              action={<Button onClick={() => setCreateOpen(true)}><Plus size={15} /> {tr('Buat kelas', 'New class')}</Button>}
             />
           ) : (
             <div className="space-y-2">
@@ -173,8 +184,8 @@ export default function ResellerClasses() {
                   </p>
                   {row.description ? <p className="mt-1 line-clamp-2 text-xs text-ink-500">{row.description}</p> : null}
                   <div className="mt-2 flex flex-wrap gap-1.5">
-                    <Badge tone="blue">{row.memberCount} peserta</Badge>
-                    <Badge tone={row.examCount ? 'green' : 'slate'}>{row.examCount} ujian</Badge>
+                    <Badge tone="blue">{row.memberCount} {tr('peserta', 'students')}</Badge>
+                    <Badge tone={row.examCount ? 'green' : 'slate'}>{row.examCount} {tr('ujian', 'exams')}</Badge>
                   </div>
                 </button>
               ))}
@@ -184,9 +195,11 @@ export default function ResellerClasses() {
 
         <section>
           {!selected ? (
-            <div className="card p-10 text-center text-sm text-ink-400">Pilih kelas di sebelah kiri untuk mengelola anggota dan ujiannya.</div>
+            <div className="card p-10 text-center text-sm text-ink-400">
+              {tr('Pilih kelas di sebelah kiri untuk mengelola anggota dan ujiannya.', 'Select a class on the left to manage its members and exams.')}
+            </div>
           ) : detail.isLoading || !detailData ? (
-            <Spinner label="Memuat kelas…" />
+            <Spinner label={tr('Memuat kelas…', 'Loading class…')} />
           ) : (
             <div className="space-y-5">
               <div className="card p-5">
@@ -194,7 +207,7 @@ export default function ResellerClasses() {
                   <div>
                     <h2 className="text-lg font-extrabold">{detailData.class.name}</h2>
                     {detailData.class.description ? <p className="mt-1 text-sm text-ink-500">{detailData.class.description}</p> : null}
-                    <p className="mt-1 text-[11px] text-ink-400">Dibuat {dateTime(detailData.class.createdAt)}</p>
+                    <p className="mt-1 text-[11px] text-ink-400">{tr('Dibuat', 'Created')} {dateTime(detailData.class.createdAt)}</p>
                   </div>
                   <Button
                     variant="ghost"
@@ -202,21 +215,21 @@ export default function ResellerClasses() {
                     disabled={removeClass.isPending}
                     onClick={() => removeClass.mutate()}
                   >
-                    <Trash2 size={13} /> Hapus kelas
+                    <Trash2 size={13} /> {tr('Hapus kelas', 'Delete class')}
                   </Button>
                 </div>
               </div>
 
               <div className="card p-5">
-                <h3 className="text-sm font-bold">Anggota kelas ({detailData.members.length})</h3>
+                <h3 className="text-sm font-bold">{tr('Anggota kelas', 'Class members')} ({detailData.members.length})</h3>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <select
-                    aria-label="Pilih peserta"
+                    aria-label={tr('Pilih peserta', 'Select student')}
                     className="input w-auto min-w-56 py-1.5 text-xs"
                     value={addStudentId}
                     onChange={(e) => setAddStudentId(e.target.value)}
                   >
-                    <option value="">— Pilih peserta —</option>
+                    <option value="">{tr('— Pilih peserta —', '— Select student —')}</option>
                     {availableStudents.map((student) => (
                       <option key={student.id} value={student.id}>
                         {student.name} · {student.email}
@@ -229,19 +242,19 @@ export default function ResellerClasses() {
                     onClick={() => addMember.mutate(addStudentId)}
                   >
                     {addMember.isPending ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />}
-                    Tambah ke kelas
+                    {tr('Tambah ke kelas', 'Add to class')}
                   </Button>
                 </div>
                 {detailData.members.length === 0 ? (
-                  <p className="mt-3 text-xs text-ink-400">Belum ada anggota di kelas ini.</p>
+                  <p className="mt-3 text-xs text-ink-400">{tr('Belum ada anggota di kelas ini.', 'No members in this class yet.')}</p>
                 ) : (
                   <div className="table-wrap mt-3">
                     <table className="table">
                       <thead>
                         <tr>
-                          <th>Nama</th>
+                          <th>{tr('Nama', 'Name')}</th>
                           <th>Email</th>
-                          <th>Bergabung</th>
+                          <th>{tr('Bergabung', 'Joined')}</th>
                           <th />
                         </tr>
                       </thead>
@@ -258,7 +271,7 @@ export default function ResellerClasses() {
                                 disabled={removeMember.isPending}
                                 onClick={() => removeMember.mutate(member.userId)}
                               >
-                                Keluarkan
+                                {tr('Keluarkan', 'Remove')}
                               </button>
                             </td>
                           </tr>
@@ -270,13 +283,15 @@ export default function ResellerClasses() {
               </div>
 
               <div className="card p-5">
-                <h3 className="text-sm font-bold">Ujian untuk kelas ini</h3>
+                <h3 className="text-sm font-bold">{tr('Ujian untuk kelas ini', 'Exams for this class')}</h3>
                 <p className="mt-1 text-xs text-ink-500">
-                  Bila sebuah ujian ditugaskan ke satu atau lebih kelas, hanya peserta di kelas tersebut yang dapat memulai ujian itu.
-                  Ujian tanpa kelas bisa dikerjakan semua peserta yang punya paket.
+                  {tr(
+                    'Bila sebuah ujian ditugaskan ke satu atau lebih kelas, hanya peserta di kelas tersebut yang dapat memulai ujian itu. Ujian tanpa kelas bisa dikerjakan semua peserta yang punya paket.',
+                    'When an exam is assigned to one or more classes, only students in those classes can start it. Exams without a class are open to every student with an active package.',
+                  )}
                 </p>
                 {(exams.data?.exams ?? []).length === 0 ? (
-                  <p className="mt-3 text-xs text-ink-400">Belum ada ujian di tenant ini.</p>
+                  <p className="mt-3 text-xs text-ink-400">{tr('Belum ada ujian di tenant ini.', 'No exams in this tenant yet.')}</p>
                 ) : (
                   <ul className="mt-3 space-y-2">
                     {(exams.data?.exams ?? []).map((exam) => {
@@ -294,7 +309,7 @@ export default function ResellerClasses() {
                               disabled={assignExam.isPending}
                               onChange={(e) => assignExam.mutate({ examId: exam.id, assign: e.target.checked })}
                             />
-                            {assigned ? <span className="flex items-center gap-1 text-emerald-700"><Check size={12} /> Ditugaskan</span> : 'Tugaskan'}
+                            {assigned ? <span className="flex items-center gap-1 text-emerald-700"><Check size={12} /> {tr('Ditugaskan', 'Assigned')}</span> : tr('Tugaskan', 'Assign')}
                           </label>
                         </li>
                       )
@@ -310,23 +325,23 @@ export default function ResellerClasses() {
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="Buat kelas"
+        title={tr('Buat kelas', 'New class')}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setCreateOpen(false)}>Batal</Button>
+            <Button variant="ghost" onClick={() => setCreateOpen(false)}>{t('common.cancel')}</Button>
             <Button disabled={create.isPending || form.name.trim().length < 2} onClick={() => create.mutate()}>
               {create.isPending ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-              Simpan
+              {t('common.save')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
           {error ? <Alert tone="error">{error}</Alert> : null}
-          <Field label="Nama kelas">
-            <Input value={form.name} onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))} placeholder="TOEFL Intensif — Angkatan Januari" maxLength={80} />
+          <Field label={tr('Nama kelas', 'Class name')}>
+            <Input value={form.name} onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))} placeholder={tr('TOEFL Intensif — Angkatan Januari', 'TOEFL Intensive — January Cohort')} maxLength={80} />
           </Field>
-          <Field label="Deskripsi" hint="Opsional.">
+          <Field label={tr('Deskripsi', 'Description')} hint={tr('Opsional.', 'Optional.')}>
             <Textarea value={form.description} onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))} maxLength={300} />
           </Field>
         </div>

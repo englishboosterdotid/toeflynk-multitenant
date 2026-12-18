@@ -76,6 +76,7 @@ import { createVoucherBatch, listVouchers } from '../services/vouchers'
 import { normalizeAccessToken } from '../services/exam-access'
 import { createAnnouncement, listAnnouncements } from '../services/announcements'
 import { recordAudit } from '../services/audit'
+import { sendPushToUsers } from '../services/push'
 import { loadTenantResults, resultsCsv, summarizeResults } from '../services/results-export'
 import { expireSubscriptionOrders, reconcileSubscriptionOrder } from '../services/subscriptions'
 import { setTenantTier } from '../services/tiers'
@@ -2579,6 +2580,12 @@ resellerRoutes.post('/support/:id/reply', async (c) => {
       }),
       { tenantId: tenant.id },
     )
+    void sendPushToUsers([ticket.userId], {
+      title: 'Balasan dari dukungan',
+      body: `Tiket "${ticket.subject}" telah dibalas.`,
+      url: `/${tenant.slug}/app/bantuan`,
+      tag: `ticket-${ticket.id}`,
+    }).catch(() => {})
   }
 
   return c.json({ ok: true })

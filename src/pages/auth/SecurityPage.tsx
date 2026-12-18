@@ -7,6 +7,7 @@ import { Alert, Badge, Button, Field, Input, Modal, PasswordInput, Spinner } fro
 import { api, ApiError } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { dateTime } from '../../lib/format'
+import { useTr } from '../../lib/i18n'
 
 interface SessionRow {
   id: string
@@ -27,32 +28,15 @@ function urlBase64ToUint8Array(base64String: string) {
 }
 
 function deviceLabel(userAgent: string | null) {
-  if (!userAgent) return 'Perangkat tidak dikenal'
-  const browser = /Edg\//.test(userAgent)
-    ? 'Edge'
-    : /Chrome\//.test(userAgent) && !/OPR\//.test(userAgent)
-      ? 'Chrome'
-      : /Firefox\//.test(userAgent)
-        ? 'Firefox'
-        : /Safari\//.test(userAgent)
-          ? 'Safari'
-          : 'Browser'
-  const os = /Android/.test(userAgent)
-    ? 'Android'
-    : /iPhone|iPad|iOS/.test(userAgent)
-      ? 'iOS'
-      : /Windows/.test(userAgent)
-        ? 'Windows'
-        : /Mac OS X|Macintosh/.test(userAgent)
-          ? 'macOS'
-          : /Linux/.test(userAgent)
-            ? 'Linux'
-            : ''
+  if (!userAgent) return 'Unknown device'
+  const browser = /Edg\//.test(userAgent) ? 'Edge' : /Chrome\//.test(userAgent) && !/OPR\//.test(userAgent) ? 'Chrome' : /Firefox\//.test(userAgent) ? 'Firefox' : /Safari\//.test(userAgent) ? 'Safari' : 'Browser'
+  const os = /Android/.test(userAgent) ? 'Android' : /iPhone|iPad|iOS/.test(userAgent) ? 'iOS' : /Windows/.test(userAgent) ? 'Windows' : /Mac OS X|Macintosh/.test(userAgent) ? 'macOS' : /Linux/.test(userAgent) ? 'Linux' : ''
   return os ? `${browser} · ${os}` : browser
 }
 
 export default function SecurityPage() {
   const { user, memberships, refresh, logout } = useAuth()
+  const tr = useTr()
   const queryClient = useQueryClient()
   const [setup, setSetup] = useState<{ secret: string; otpauthUrl: string } | null>(null)
   const [qr, setQr] = useState('')
@@ -92,66 +76,11 @@ export default function SecurityPage() {
       .then((url) => {
         if (active) setQr(url)
       })
-      .catch(() => {
-        /* QR gagal dibuat — kunci manual tetap tersedia */
-      })
+      .catch(() => {})
     return () => {
       active = false
     }
   }, [setup])
-
-  const startSetup = useMutation({
-    mutationFn: () => api.post<{ secret: string; otpauthUrl: string }>('/api/auth/2fa/setup'),
-    onSuccess: (data) => {
-      setSetup(data)
-      setCode('')
-      setError('')
-      setNotice('')
-    },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Gagal memulai penyiapan 2FA'),
-  })
-
-  const enable = useMutation({
-    mutationFn: () => api.post<{ ok: boolean; recoveryCodes?: string[] }>('/api/auth/2fa/enable', { code: code.trim() }),
-    onSuccess: async (data) => {
-      await refresh()
-      setSetup(null)
-      setQr('')
-      setCode('')
-      setError('')
-      setRecoveryCodes(data.recoveryCodes ?? [])
-      setNotice('Verifikasi dua langkah aktif. Saat masuk berikutnya Anda akan diminta kode 6 digit.')
-    },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Kode verifikasi tidak valid'),
-  })
-
-  const regenerate = useMutation({
-    mutationFn: () =>
-      api.post<{ recoveryCodes: string[] }>('/api/auth/2fa/recovery-codes', { password: regenPassword }),
-    onSuccess: (data) => {
-      setRecoveryCodes(data.recoveryCodes)
-      setRegenOpen(false)
-      setRegenPassword('')
-      setRegenError('')
-      setNotice('Kode pemulihan baru dibuat. Kode lama sudah tidak berlaku.')
-    },
-    onError: (err) => setRegenError(err instanceof ApiError ? err.message : 'Gagal membuat kode pemulihan'),
-  })
-
-  const changePassword = useMutation({
-    mutationFn: () =>
-      api.post('/api/auth/password/change', {
-        currentPassword: pwForm.current,
-        newPassword: pwForm.next,
-      }),
-    onSuccess: () => {
-      setPwForm({ current: '', next: '', confirm: '' })
-      setPwError('')
-      setNotice('Kata sandi diperbarui. Sesi di perangkat lain telah dikeluarkan.')
-      void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] })
-    },
-    onError: (err) => setPwError(err instanceof ApiError ? err.message : 'Gagal mengganti kata sandi'),
-  })
 
   useEffect(() => {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
@@ -163,22 +92,123 @@ export default function SecurityPage() {
       .catch(() => {})
   }, [])
 
+  const startSetup = useMutation({
+    mutationFn: () => api.post<{ secret: string; otpauthUrl: string }>('/api/auth/2fa/setup'),
+    onSuccess: (data) => {
+      setSetup(data)
+      setCode('')
+      setError('')
+      setNotice('')
+    },
+    onError: (err) => setError(err instanceof ApiError ? err.message : tr('Gagal memulai penyiapan 2FA', 'Failed to start 2FA setup')),
+  })
+
+  const enable = useMutation({
+    mutationFn: () => api.post<{ ok: boolean; recoveryCodes?: string[] }>('/api/auth/2fa/enable', { code: code.trim() }),
+    onSuccess: async (data) => {
+      await refresh()
+      setSetup(null)
+      setQr('')
+      setCode('')
+      setError('')
+      setRecoveryCodes(data.recoveryCodes ?? [])
+      setNotice(tr('Verifikasi dua langkah aktif. Saat masuk berikutnya Anda akan diminta kode 6 digit.', 'Two-step verification is active. You will be asked for a 6-digit code next time you sign in.'))
+    },
+    onError: (err) => setError(err instanceof ApiError ? err.message : tr('Kode verifikasi tidak valid', 'Invalid verification code')),
+  })
+
+  const regenerate = useMutation({
+    mutationFn: () => api.post<{ recoveryCodes: string[] }>('/api/auth/2fa/recovery-codes', { password: regenPassword }),
+    onSuccess: (data) => {
+      setRecoveryCodes(data.recoveryCodes)
+      setRegenOpen(false)
+      setRegenPassword('')
+      setRegenError('')
+      setNotice(tr('Kode pemulihan baru dibuat. Kode lama sudah tidak berlaku.', 'New recovery codes generated. Old codes no longer work.'))
+    },
+    onError: (err) => setRegenError(err instanceof ApiError ? err.message : tr('Gagal membuat kode pemulihan', 'Failed to generate recovery codes')),
+  })
+
+  const disable = useMutation({
+    mutationFn: () => api.post('/api/auth/2fa/disable', disableForm),
+    onSuccess: async () => {
+      await refresh()
+      setDisableOpen(false)
+      setDisableForm({ password: '', code: '' })
+      setDisableError('')
+      setNotice(tr('Verifikasi dua langkah dinonaktifkan.', 'Two-step verification disabled.'))
+    },
+    onError: (err) => setDisableError(err instanceof ApiError ? err.message : tr('Gagal menonaktifkan 2FA', 'Failed to disable 2FA')),
+  })
+
+  const changePassword = useMutation({
+    mutationFn: () => api.post('/api/auth/password/change', { currentPassword: pwForm.current, newPassword: pwForm.next }),
+    onSuccess: () => {
+      setPwForm({ current: '', next: '', confirm: '' })
+      setPwError('')
+      setNotice(tr('Kata sandi diperbarui. Sesi di perangkat lain telah dikeluarkan.', 'Password updated. Sessions on other devices have been signed out.'))
+      void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] })
+    },
+    onError: (err) => setPwError(err instanceof ApiError ? err.message : tr('Gagal mengganti kata sandi', 'Failed to change password')),
+  })
+
+  const deleteAccount = useMutation({
+    mutationFn: () => api.del('/api/auth/account', { password: deleteForm.password, confirm: deleteForm.confirm }),
+    onSuccess: async () => {
+      await logout()
+    },
+    onError: (err) => setDeleteError(err instanceof ApiError ? err.message : tr('Gagal menghapus akun', 'Failed to delete account')),
+  })
+
+  const revoke = useMutation({
+    mutationFn: (id: string) => api.del<{ ok: boolean; current: boolean }>(`/api/auth/sessions/${id}`),
+    onSuccess: async (data) => {
+      if (data.current) {
+        await logout()
+        return
+      }
+      void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] })
+      setNotice(tr('Sesi berhasil dikeluarkan.', 'Session signed out.'))
+    },
+  })
+
+  const revokeOthers = useMutation({
+    mutationFn: () => api.post<{ ok: boolean; revoked: number }>('/api/auth/sessions/revoke-others'),
+    onSuccess: (data) => {
+      void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] })
+      setNotice(tr(`${data.revoked} sesi lain berhasil dikeluarkan.`, `${data.revoked} other sessions signed out.`))
+    },
+  })
+
+  const copySecret = () => {
+    if (!setup) return
+    void navigator.clipboard.writeText(setup.secret)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
+  const copyRecovery = () => {
+    void navigator.clipboard.writeText(recoveryCodes.join('\n'))
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
   const enablePush = async () => {
     setPushBusy(true)
     try {
       const keyRes = await api.get<{ publicKey: string | null }>('/api/push/key')
       if (!keyRes.publicKey) {
-        setNotice('Notifikasi browser belum dikonfigurasi di server (VAPID belum diisi).')
+        setNotice(tr('Notifikasi browser belum dikonfigurasi di server (VAPID belum diisi).', 'Browser notifications are not configured on the server yet (VAPID missing).'))
         return
       }
       const reg = await navigator.serviceWorker.getRegistration()
       if (!reg) {
-        setNotice('Service worker belum aktif. Muat ulang halaman ini terlebih dahulu.')
+        setNotice(tr('Service worker belum aktif. Muat ulang halaman ini terlebih dahulu.', 'Service worker is not active yet. Reload this page first.'))
         return
       }
       const permission = await Notification.requestPermission()
       if (permission !== 'granted') {
-        setNotice('Izin notifikasi ditolak oleh browser.')
+        setNotice(tr('Izin notifikasi ditolak oleh browser.', 'Notification permission was denied by the browser.'))
         return
       }
       const existing = await reg.pushManager.getSubscription()
@@ -195,9 +225,9 @@ export default function SecurityPage() {
         tenantSlug: memberships[0]?.slug,
       })
       setPushEnabled(true)
-      setNotice('Notifikasi browser diaktifkan di perangkat ini.')
+      setNotice(tr('Notifikasi browser diaktifkan di perangkat ini.', 'Browser notifications enabled on this device.'))
     } catch (err) {
-      setNotice(err instanceof ApiError ? err.message : 'Gagal mengaktifkan notifikasi browser.')
+      setNotice(err instanceof ApiError ? err.message : tr('Gagal mengaktifkan notifikasi browser.', 'Failed to enable browser notifications.'))
     } finally {
       setPushBusy(false)
     }
@@ -213,7 +243,7 @@ export default function SecurityPage() {
         await subscription.unsubscribe().catch(() => {})
       }
       setPushEnabled(false)
-      setNotice('Notifikasi browser dimatikan di perangkat ini.')
+      setNotice(tr('Notifikasi browser dimatikan di perangkat ini.', 'Browser notifications disabled on this device.'))
     } finally {
       setPushBusy(false)
     }
@@ -230,86 +260,33 @@ export default function SecurityPage() {
       link.download = `toeflynk-data-${user?.email ?? 'akun'}.json`
       link.click()
       URL.revokeObjectURL(url)
-      setNotice('Data pribadi Anda berhasil diunduh sebagai file JSON.')
+      setNotice(tr('Data pribadi Anda berhasil diunduh sebagai file JSON.', 'Your personal data was downloaded as a JSON file.'))
     } catch (err) {
-      setNotice(err instanceof ApiError ? err.message : 'Gagal mengunduh data')
+      setNotice(err instanceof ApiError ? err.message : tr('Gagal mengunduh data', 'Failed to download data'))
     } finally {
       setExporting(false)
     }
   }
 
-  const deleteAccount = useMutation({
-    mutationFn: () => api.del('/api/auth/account', { password: deleteForm.password, confirm: deleteForm.confirm }),
-    onSuccess: async () => {
-      await logout()
-    },
-    onError: (err) => setDeleteError(err instanceof ApiError ? err.message : 'Gagal menghapus akun'),
-  })
-
-  const copyRecovery = () => {
-    void navigator.clipboard.writeText(recoveryCodes.join('\n'))
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
-
-  const disable = useMutation({
-    mutationFn: () => api.post('/api/auth/2fa/disable', disableForm),
-    onSuccess: async () => {
-      await refresh()
-      setDisableOpen(false)
-      setDisableForm({ password: '', code: '' })
-      setDisableError('')
-      setNotice('Verifikasi dua langkah dinonaktifkan.')
-    },
-    onError: (err) => setDisableError(err instanceof ApiError ? err.message : 'Gagal menonaktifkan 2FA'),
-  })
-
-  const revoke = useMutation({
-    mutationFn: (id: string) => api.del<{ ok: boolean; current: boolean }>(`/api/auth/sessions/${id}`),
-    onSuccess: async (data) => {
-      if (data.current) {
-        await logout()
-        return
-      }
-      void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] })
-      setNotice('Sesi berhasil dikeluarkan.')
-    },
-  })
-
-  const revokeOthers = useMutation({
-    mutationFn: () => api.post<{ ok: boolean; revoked: number }>('/api/auth/sessions/revoke-others'),
-    onSuccess: (data) => {
-      void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] })
-      setNotice(`${data.revoked} sesi lain berhasil dikeluarkan.`)
-    },
-  })
-
   const staff = memberships.find((m) => m.role === 'owner' || m.role === 'staff')
   const student = memberships.find((m) => m.role === 'student')
   const home = user?.isSuperadmin ? '/admin' : staff ? `/${staff.slug}/admin` : student ? `/${student.slug}/app` : '/'
-
-  const copySecret = () => {
-    if (!setup) return
-    void navigator.clipboard.writeText(setup.secret)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
 
   return (
     <div className="min-h-screen bg-ink-50">
       <header className="border-b border-ink-200 bg-white">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-5 py-4">
           <Link to={home} className="flex items-center gap-2 text-sm font-semibold text-ink-600 hover:text-ink-900">
-            <ArrowLeft size={16} /> Kembali ke dasbor
+            <ArrowLeft size={16} /> {tr('Kembali ke dasbor', 'Back to dashboard')}
           </Link>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">Keamanan akun</span>
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">{tr('Keamanan akun', 'Account security')}</span>
         </div>
       </header>
 
       <main className="mx-auto max-w-4xl px-5 py-8">
-        <h1 className="text-2xl font-extrabold">Keamanan akun</h1>
+        <h1 className="text-2xl font-extrabold">{tr('Keamanan akun', 'Account security')}</h1>
         <p className="mt-1 text-sm text-ink-500">
-          Masuk sebagai <b>{user?.email}</b>. Lindungi akun dengan verifikasi dua langkah dan kelola perangkat yang masih masuk.
+          {tr('Masuk sebagai', 'Signed in as')} <b>{user?.email}</b>. {tr('Lindungi akun dengan verifikasi dua langkah dan kelola perangkat yang masih masuk.', 'Protect your account with two-step verification and manage signed-in devices.')}
         </p>
 
         {notice ? (
@@ -322,23 +299,19 @@ export default function SecurityPage() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <h2 className="flex items-center gap-2 text-base font-bold">
-                <ShieldCheck size={18} className="text-brand-600" /> Verifikasi dua langkah (2FA)
+                <ShieldCheck size={18} className="text-brand-600" /> {tr('Verifikasi dua langkah (2FA)', 'Two-step verification (2FA)')}
               </h2>
               <p className="mt-1 max-w-xl text-sm text-ink-500">
-                Gunakan aplikasi autentikator (Google Authenticator, Authy, 1Password, dsb.) untuk mendapatkan kode 6 digit saat masuk.
+                {tr('Gunakan aplikasi autentikator (Google Authenticator, Authy, 1Password, dsb.) untuk mendapatkan kode 6 digit saat masuk.', 'Use an authenticator app (Google Authenticator, Authy, 1Password, etc.) to get a 6-digit code when signing in.')}
               </p>
             </div>
-            {user?.twoFactorEnabled ? (
-              <Badge tone="green">Aktif</Badge>
-            ) : (
-              <Badge tone="slate">Nonaktif</Badge>
-            )}
+            {user?.twoFactorEnabled ? <Badge tone="green">{tr('Aktif', 'Active')}</Badge> : <Badge tone="slate">{tr('Nonaktif', 'Inactive')}</Badge>}
           </div>
 
           {user?.twoFactorEnabled ? (
             <div className="mt-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-                <span>Akun Anda dilindungi verifikasi dua langkah.</span>
+                <span>{tr('Akun Anda dilindungi verifikasi dua langkah.', 'Your account is protected by two-step verification.')}</span>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="ghost"
@@ -348,15 +321,15 @@ export default function SecurityPage() {
                       setRegenError('')
                     }}
                   >
-                    Buat ulang kode pemulihan
+                    {tr('Buat ulang kode pemulihan', 'Regenerate recovery codes')}
                   </Button>
                   <Button variant="ghost" onClick={() => { setDisableOpen(true); setDisableError(''); setDisableForm({ password: '', code: '' }) }}>
-                    Nonaktifkan 2FA
+                    {tr('Nonaktifkan 2FA', 'Disable 2FA')}
                   </Button>
                 </div>
               </div>
               <p className="text-[11px] text-ink-400">
-                Kode pemulihan dipakai sekali saat aplikasi autentikator tidak dapat diakses. Setiap kode hanya berlaku satu kali.
+                {tr('Kode pemulihan dipakai sekali saat aplikasi autentikator tidak dapat diakses. Setiap kode hanya berlaku satu kali.', 'Recovery codes are single-use when your authenticator app is unavailable. Each code works once.')}
               </p>
             </div>
           ) : setup ? (
@@ -368,15 +341,15 @@ export default function SecurityPage() {
                 </div>
                 <div className="min-w-0 flex-1 space-y-3">
                   <p className="text-sm text-ink-600">
-                    1. Pindai QR dengan aplikasi autentikator, atau masukkan kunci manual berikut:
+                    {tr('1. Pindai QR dengan aplikasi autentikator, atau masukkan kunci manual berikut:', '1. Scan the QR with your authenticator app, or enter this manual key:')}
                   </p>
                   <div className="flex items-center gap-2 rounded-xl bg-ink-50 px-3 py-2">
                     <code className="min-w-0 flex-1 break-all font-mono text-xs font-bold">{setup.secret}</code>
-                    <button type="button" onClick={copySecret} className="shrink-0 text-ink-400 hover:text-brand-600" title="Salin kunci">
+                    <button type="button" onClick={copySecret} className="shrink-0 text-ink-400 hover:text-brand-600" title={tr('Salin kunci', 'Copy key')}>
                       {copied ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
                     </button>
                   </div>
-                  <p className="text-sm text-ink-600">2. Masukkan kode 6 digit yang muncul di aplikasi:</p>
+                  <p className="text-sm text-ink-600">{tr('2. Masukkan kode 6 digit yang muncul di aplikasi:', '2. Enter the 6-digit code shown in the app:')}</p>
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
                       inputMode="numeric"
@@ -389,10 +362,10 @@ export default function SecurityPage() {
                     />
                     <Button disabled={code.length < 6 || enable.isPending} onClick={() => enable.mutate()}>
                       {enable.isPending ? <Loader2 size={15} className="animate-spin" /> : <KeyRound size={15} />}
-                      Verifikasi &amp; aktifkan
+                      {tr('Verifikasi & aktifkan', 'Verify & enable')}
                     </Button>
                     <Button variant="ghost" onClick={() => { setSetup(null); setError('') }}>
-                      Batal
+                      {tr('Batal', 'Cancel')}
                     </Button>
                   </div>
                 </div>
@@ -403,7 +376,7 @@ export default function SecurityPage() {
               {error ? <Alert tone="error">{error}</Alert> : null}
               <Button disabled={startSetup.isPending} onClick={() => startSetup.mutate()}>
                 {startSetup.isPending ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
-                Aktifkan 2FA
+                {tr('Aktifkan 2FA', 'Enable 2FA')}
               </Button>
             </div>
           )}
@@ -411,36 +384,24 @@ export default function SecurityPage() {
 
         <section className="card mt-5 p-6">
           <h2 className="flex items-center gap-2 text-base font-bold">
-            <KeyRound size={18} className="text-brand-600" /> Ganti kata sandi
+            <KeyRound size={18} className="text-brand-600" /> {tr('Ganti kata sandi', 'Change password')}
           </h2>
           <p className="mt-1 text-sm text-ink-500">
-            Setelah kata sandi diganti, semua sesi di perangkat lain otomatis dikeluarkan.
+            {tr('Setelah kata sandi diganti, semua sesi di perangkat lain otomatis dikeluarkan.', 'After changing your password, sessions on all other devices are signed out.')}
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            <Field label="Kata sandi saat ini">
-              <PasswordInput
-                value={pwForm.current}
-                autoComplete="current-password"
-                onChange={(e) => setPwForm((prev) => ({ ...prev, current: e.target.value }))}
-              />
+            <Field label={tr('Kata sandi saat ini', 'Current password')}>
+              <PasswordInput value={pwForm.current} autoComplete="current-password" onChange={(e) => setPwForm((prev) => ({ ...prev, current: e.target.value }))} />
             </Field>
-            <Field label="Kata sandi baru" hint="Minimal 8 karakter.">
-              <PasswordInput
-                value={pwForm.next}
-                autoComplete="new-password"
-                onChange={(e) => setPwForm((prev) => ({ ...prev, next: e.target.value }))}
-              />
+            <Field label={tr('Kata sandi baru', 'New password')} hint={tr('Minimal 8 karakter.', 'At least 8 characters.')}>
+              <PasswordInput value={pwForm.next} autoComplete="new-password" onChange={(e) => setPwForm((prev) => ({ ...prev, next: e.target.value }))} />
             </Field>
-            <Field label="Ulangi kata sandi baru">
-              <PasswordInput
-                value={pwForm.confirm}
-                autoComplete="new-password"
-                onChange={(e) => setPwForm((prev) => ({ ...prev, confirm: e.target.value }))}
-              />
+            <Field label={tr('Ulangi kata sandi baru', 'Repeat new password')}>
+              <PasswordInput value={pwForm.confirm} autoComplete="new-password" onChange={(e) => setPwForm((prev) => ({ ...prev, confirm: e.target.value }))} />
             </Field>
           </div>
           {pwForm.confirm && pwForm.next !== pwForm.confirm ? (
-            <p className="mt-2 text-xs text-rose-600">Konfirmasi kata sandi tidak sama.</p>
+            <p className="mt-2 text-xs text-rose-600">{tr('Konfirmasi kata sandi tidak sama.', 'Password confirmation does not match.')}</p>
           ) : null}
           {pwError ? (
             <div className="mt-3">
@@ -449,26 +410,78 @@ export default function SecurityPage() {
           ) : null}
           <Button
             className="mt-4"
-            disabled={
-              changePassword.isPending ||
-              !pwForm.current ||
-              pwForm.next.length < 8 ||
-              pwForm.next !== pwForm.confirm
-            }
+            disabled={changePassword.isPending || !pwForm.current || pwForm.next.length < 8 || pwForm.next !== pwForm.confirm}
             onClick={() => changePassword.mutate()}
           >
             {changePassword.isPending ? <Loader2 size={15} className="animate-spin" /> : <KeyRound size={15} />}
-            Simpan kata sandi baru
+            {tr('Simpan kata sandi baru', 'Save new password')}
           </Button>
+        </section>
+
+        <section className="card mt-5 p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-bold">
+                <Bell size={18} className="text-brand-600" /> {tr('Notifikasi browser (PWA)', 'Browser notifications (PWA)')}
+              </h2>
+              <p className="mt-1 max-w-2xl text-sm text-ink-500">
+                {tr('Terima pengumuman dan info penting langsung di perangkat ini, meskipun aplikasi sedang tidak terbuka.', 'Receive announcements and important updates on this device even when the app is closed.')}
+              </p>
+            </div>
+            {pushEnabled ? <Badge tone="green">{tr('Aktif', 'Active')}</Badge> : <Badge tone="slate">{tr('Nonaktif', 'Inactive')}</Badge>}
+          </div>
+          <div className="mt-4">
+            {!pushSupported ? (
+              <p className="text-xs text-ink-400">{tr('Browser ini tidak mendukung Web Push.', 'This browser does not support Web Push.')}</p>
+            ) : pushEnabled ? (
+              <Button variant="ghost" disabled={pushBusy} onClick={() => void disablePush()}>
+                {pushBusy ? <Loader2 size={15} className="animate-spin" /> : <Bell size={15} />} {tr('Matikan di perangkat ini', 'Turn off on this device')}
+              </Button>
+            ) : (
+              <Button disabled={pushBusy} onClick={() => void enablePush()}>
+                {pushBusy ? <Loader2 size={15} className="animate-spin" /> : <Bell size={15} />} {tr('Aktifkan di perangkat ini', 'Enable on this device')}
+              </Button>
+            )}
+          </div>
+        </section>
+
+        <section className="card mt-5 p-6">
+          <h2 className="flex items-center gap-2 text-base font-bold">
+            <Download size={18} className="text-brand-600" /> {tr('Privasi & data pribadi', 'Privacy & personal data')}
+          </h2>
+          <p className="mt-1 max-w-2xl text-sm text-ink-500">
+            {tr(
+              'Unduh salinan data pribadi Anda (profil, pesanan, paket, riwayat ujian, sertifikat) atau hapus akun. Penghapusan akun bersifat anonimisasi: data ujian & transaksi tetap tersimpan tanpa identitas untuk kewajiban hukum dan akuntansi.',
+              'Download a copy of your personal data (profile, orders, packages, exam history, certificates) or delete your account. Deletion anonymises your account: exam and transaction records remain without identity for legal and accounting obligations.',
+            )}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button variant="ghost" disabled={exporting} onClick={() => void exportData()}>
+              {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+              {tr('Unduh data saya', 'Download my data')}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setDeleteOpen(true)
+                setDeleteForm({ password: '', confirm: '' })
+                setDeleteError('')
+              }}
+            >
+              <Trash2 size={15} /> {tr('Hapus akun', 'Delete account')}
+            </Button>
+          </div>
         </section>
 
         <section className="card mt-5 p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="flex items-center gap-2 text-base font-bold">
-                <Monitor size={18} className="text-brand-600" /> Sesi &amp; perangkat aktif
+                <Monitor size={18} className="text-brand-600" /> {tr('Sesi & perangkat aktif', 'Active sessions & devices')}
               </h2>
-              <p className="mt-1 text-sm text-ink-500">Keluarkan perangkat yang tidak Anda kenali. Sesi saat ini tetap dipertahankan.</p>
+              <p className="mt-1 text-sm text-ink-500">
+                {tr('Keluarkan perangkat yang tidak Anda kenali. Sesi saat ini tetap dipertahankan.', 'Sign out devices you do not recognise. The current session is kept.')}
+              </p>
             </div>
             <Button
               variant="ghost"
@@ -476,7 +489,7 @@ export default function SecurityPage() {
               onClick={() => revokeOthers.mutate()}
             >
               {revokeOthers.isPending ? <Loader2 size={15} className="animate-spin" /> : <LogOut size={15} />}
-              Keluarkan semua perangkat lain
+              {tr('Keluarkan semua perangkat lain', 'Sign out all other devices')}
             </Button>
           </div>
 
@@ -493,99 +506,37 @@ export default function SecurityPage() {
                     <div className="min-w-0">
                       <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                         {deviceLabel(session.userAgent)}
-                        {session.current ? <Badge tone="green">Perangkat ini</Badge> : null}
+                        {session.current ? <Badge tone="green">{tr('Perangkat ini', 'This device')}</Badge> : null}
                       </p>
                       <p className="mt-0.5 text-[11px] text-ink-500">
-                        IP {session.ip || '—'} · masuk {dateTime(session.createdAt)} · berlaku sampai {dateTime(session.expiresAt)}
+                        IP {session.ip || '—'} · {tr('masuk', 'signed in')} {dateTime(session.createdAt)} · {tr('berlaku sampai', 'valid until')} {dateTime(session.expiresAt)}
                       </p>
                     </div>
                   </div>
-                  <Button
-                    variant="ghost"
-                    className="px-2.5 py-1.5 text-xs"
-                    disabled={revoke.isPending}
-                    onClick={() => revoke.mutate(session.id)}
-                  >
-                    {session.current ? 'Keluar' : 'Keluarkan'}
+                  <Button variant="ghost" className="px-2.5 py-1.5 text-xs" disabled={revoke.isPending} onClick={() => revoke.mutate(session.id)}>
+                    {session.current ? tr('Keluar', 'Sign out') : tr('Keluarkan', 'Sign out')}
                   </Button>
                 </li>
               ))}
             </ul>
           )}
         </section>
-
-        <section className="card mt-5 p-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-bold">
-                <Bell size={18} className="text-brand-600" /> Notifikasi browser (PWA)
-              </h2>
-              <p className="mt-1 max-w-2xl text-sm text-ink-500">
-                Terima pengumuman dan info penting langsung di perangkat ini, meskipun aplikasi sedang tidak terbuka.
-              </p>
-            </div>
-            {pushEnabled ? <Badge tone="green">Aktif</Badge> : <Badge tone="slate">Nonaktif</Badge>}
-          </div>
-          <div className="mt-4">
-            {!pushSupported ? (
-              <p className="text-xs text-ink-400">Browser ini tidak mendukung Web Push.</p>
-            ) : pushEnabled ? (
-              <Button variant="ghost" disabled={pushBusy} onClick={() => void disablePush()}>
-                {pushBusy ? <Loader2 size={15} className="animate-spin" /> : <Bell size={15} />} Matikan di perangkat ini
-              </Button>
-            ) : (
-              <Button disabled={pushBusy} onClick={() => void enablePush()}>
-                {pushBusy ? <Loader2 size={15} className="animate-spin" /> : <Bell size={15} />} Aktifkan di perangkat ini
-              </Button>
-            )}
-          </div>
-        </section>
-
-        <section className="card mt-5 p-6">
-          <h2 className="flex items-center gap-2 text-base font-bold">
-            <Download size={18} className="text-brand-600" /> Privasi &amp; data pribadi
-          </h2>
-          <p className="mt-1 max-w-2xl text-sm text-ink-500">
-            Unduh salinan data pribadi Anda (profil, pesanan, paket, riwayat ujian, sertifikat) atau hapus akun.
-            Penghapusan akun bersifat anonimisasi: data ujian &amp; transaksi tetap tersimpan tanpa identitas untuk kewajiban hukum dan akuntansi.
-          </p>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <Button variant="ghost" disabled={exporting} onClick={() => void exportData()}>
-              {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-              Unduh data saya
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                setDeleteOpen(true)
-                setDeleteForm({ password: '', confirm: '' })
-                setDeleteError('')
-              }}
-            >
-              <Trash2 size={15} /> Hapus akun
-            </Button>
-          </div>
-        </section>
       </main>
 
       <Modal
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
-        title="Hapus akun"
+        title={tr('Hapus akun', 'Delete account')}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>Batal</Button>
+            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>{tr('Batal', 'Cancel')}</Button>
             <Button
               variant="danger"
-              disabled={
-                deleteAccount.isPending ||
-                !deleteForm.password ||
-                deleteForm.confirm.trim().toUpperCase() !== 'HAPUS'
-              }
+              disabled={deleteAccount.isPending || !deleteForm.password || deleteForm.confirm.trim().toUpperCase() !== 'HAPUS'}
               onClick={() => deleteAccount.mutate()}
             >
               {deleteAccount.isPending ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
-              Hapus akun permanen
+              {tr('Hapus akun permanen', 'Delete account permanently')}
             </Button>
           </>
         }
@@ -593,20 +544,13 @@ export default function SecurityPage() {
         <div className="space-y-3">
           {deleteError ? <Alert tone="error">{deleteError}</Alert> : null}
           <Alert tone="warn">
-            Tindakan ini tidak dapat dibatalkan. Anda akan keluar dari semua perangkat dan tidak dapat masuk lagi dengan email ini.
+            {tr('Tindakan ini tidak dapat dibatalkan. Anda akan keluar dari semua perangkat dan tidak dapat masuk lagi dengan email ini.', 'This action cannot be undone. You will be signed out everywhere and can no longer sign in with this email.')}
           </Alert>
-          <Field label="Kata sandi akun">
-            <PasswordInput
-              value={deleteForm.password}
-              onChange={(e) => setDeleteForm((prev) => ({ ...prev, password: e.target.value }))}
-            />
+          <Field label={tr('Kata sandi akun', 'Account password')}>
+            <PasswordInput value={deleteForm.password} onChange={(e) => setDeleteForm((prev) => ({ ...prev, password: e.target.value }))} />
           </Field>
-          <Field label="Konfirmasi" hint="Ketik HAPUS (huruf kapital) untuk melanjutkan.">
-            <Input
-              value={deleteForm.confirm}
-              onChange={(e) => setDeleteForm((prev) => ({ ...prev, confirm: e.target.value }))}
-              placeholder="HAPUS"
-            />
+          <Field label={tr('Konfirmasi', 'Confirmation')} hint={tr('Ketik HAPUS (huruf kapital) untuk melanjutkan.', 'Type HAPUS (uppercase) to continue.')}>
+            <Input value={deleteForm.confirm} onChange={(e) => setDeleteForm((prev) => ({ ...prev, confirm: e.target.value }))} placeholder="HAPUS" />
           </Field>
         </div>
       </Modal>
@@ -614,36 +558,35 @@ export default function SecurityPage() {
       <Modal
         open={disableOpen}
         onClose={() => setDisableOpen(false)}
-        title="Nonaktifkan verifikasi dua langkah"
+        title={tr('Nonaktifkan verifikasi dua langkah', 'Disable two-step verification')}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDisableOpen(false)}>Batal</Button>
+            <Button variant="ghost" onClick={() => setDisableOpen(false)}>{tr('Batal', 'Cancel')}</Button>
             <Button
               variant="danger"
-              disabled={
-                !disableForm.password ||
-                (user?.twoFactorEnabled && disableForm.code.replace(/[^A-Za-z0-9]/g, '').length < 6) ||
-                disable.isPending
-              }
+              disabled={!disableForm.password || (user?.twoFactorEnabled && disableForm.code.replace(/[^A-Za-z0-9]/g, '').length < 6) || disable.isPending}
               onClick={() => disable.mutate()}
             >
               {disable.isPending ? <Loader2 size={15} className="animate-spin" /> : null}
-              Nonaktifkan
+              {tr('Nonaktifkan', 'Disable')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
           {disableError ? <Alert tone="error">{disableError}</Alert> : null}
-          <Field label="Kata sandi akun">
+          <Field label={tr('Kata sandi akun', 'Account password')}>
             <PasswordInput value={disableForm.password} onChange={(e) => setDisableForm((prev) => ({ ...prev, password: e.target.value }))} />
           </Field>
-          <Field label="Kode autentikator atau kode pemulihan" hint="Kode 6 digit dari aplikasi autentikator, atau kode pemulihan format XXXX-XXXX.">
+          <Field
+            label={tr('Kode autentikator atau kode pemulihan', 'Authenticator or recovery code')}
+            hint={tr('Kode 6 digit dari aplikasi autentikator, atau kode pemulihan format XXXX-XXXX.', '6-digit code from your authenticator app, or a recovery code in XXXX-XXXX format.')}
+          >
             <Input
               maxLength={12}
               value={disableForm.code}
               onChange={(e) => setDisableForm((prev) => ({ ...prev, code: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') }))}
-              placeholder="123456 atau ABCD-EFGH"
+              placeholder="123456 / ABCD-EFGH"
               className="font-mono"
             />
           </Field>
@@ -653,21 +596,23 @@ export default function SecurityPage() {
       <Modal
         open={regenOpen}
         onClose={() => setRegenOpen(false)}
-        title="Buat ulang kode pemulihan"
+        title={tr('Buat ulang kode pemulihan', 'Regenerate recovery codes')}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setRegenOpen(false)}>Batal</Button>
+            <Button variant="ghost" onClick={() => setRegenOpen(false)}>{tr('Batal', 'Cancel')}</Button>
             <Button disabled={!regenPassword || regenerate.isPending} onClick={() => regenerate.mutate()}>
               {regenerate.isPending ? <Loader2 size={15} className="animate-spin" /> : null}
-              Buat kode baru
+              {tr('Buat kode baru', 'Generate new codes')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
           {regenError ? <Alert tone="error">{regenError}</Alert> : null}
-          <p className="text-sm text-ink-500">Kode pemulihan lama akan langsung tidak berlaku. Masukkan kata sandi akun untuk melanjutkan.</p>
-          <Field label="Kata sandi akun">
+          <p className="text-sm text-ink-500">
+            {tr('Kode pemulihan lama akan langsung tidak berlaku. Masukkan kata sandi akun untuk melanjutkan.', 'Old recovery codes will stop working immediately. Enter your account password to continue.')}
+          </p>
+          <Field label={tr('Kata sandi akun', 'Account password')}>
             <PasswordInput value={regenPassword} onChange={(e) => setRegenPassword(e.target.value)} />
           </Field>
         </div>
@@ -676,17 +621,19 @@ export default function SecurityPage() {
       <Modal
         open={recoveryCodes.length > 0}
         onClose={() => setRecoveryCodes([])}
-        title="Simpan kode pemulihan Anda"
+        title={tr('Simpan kode pemulihan Anda', 'Save your recovery codes')}
         footer={
           <Button onClick={() => setRecoveryCodes([])}>
-            <Check size={15} /> Saya sudah menyimpan
+            <Check size={15} /> {tr('Saya sudah menyimpan', 'I have saved them')}
           </Button>
         }
       >
         <div className="space-y-3">
           <Alert tone="warn">
-            Kode ini hanya ditampilkan sekali. Simpan di tempat aman — setiap kode dapat dipakai satu kali untuk masuk bila aplikasi
-            autentikator tidak dapat diakses.
+            {tr(
+              'Kode ini hanya ditampilkan sekali. Simpan di tempat aman — setiap kode dapat dipakai satu kali untuk masuk bila aplikasi autentikator tidak dapat diakses.',
+              'These codes are shown only once. Store them safely — each code can be used once to sign in if your authenticator app is unavailable.',
+            )}
           </Alert>
           <div className="grid grid-cols-2 gap-2 rounded-xl border border-ink-200 bg-ink-50 p-4">
             {recoveryCodes.map((item) => (
@@ -696,7 +643,7 @@ export default function SecurityPage() {
             ))}
           </div>
           <Button variant="ghost" className="w-full" onClick={copyRecovery}>
-            {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? 'Tersalin' : 'Salin semua kode'}
+            {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? tr('Tersalin', 'Copied') : tr('Salin semua kode', 'Copy all codes')}
           </Button>
         </div>
       </Modal>

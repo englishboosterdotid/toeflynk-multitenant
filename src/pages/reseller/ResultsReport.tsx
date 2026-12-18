@@ -3,7 +3,7 @@ import { ArrowLeft, Download, Printer } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Badge, Spinner, StatusBadge } from '../../components/ui'
 import { api } from '../../lib/api'
-import { useI18n } from '../../lib/i18n'
+import { useI18n, useTr } from '../../lib/i18n'
 
 interface ResultRow {
   id: string
@@ -45,9 +45,9 @@ const SKILLS = [
   { key: 'speaking', label: 'Speaking' },
 ]
 
-function formatDateTime(value: string | null) {
+function formatDateTime(value: string | null, lang: string) {
   if (!value) return '—'
-  return new Date(value).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
+  return new Date(value).toLocaleString(lang === 'en' ? 'en-US' : 'id-ID', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 function formatScore(row: ResultRow) {
@@ -64,7 +64,8 @@ function formatSection(examType: string, score: number | null | undefined) {
 
 export default function ResellerResultsReport() {
   const { slug = '' } = useParams()
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const tr = useTr()
   const [params, setParams] = useSearchParams()
   const examId = params.get('examId') ?? ''
   const classId = params.get('classId') ?? ''
@@ -111,11 +112,11 @@ export default function ResellerResultsReport() {
 
       <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3">
         <Link to={`/${slug}/admin/attempt`} className="btn-ghost px-3 py-1.5 text-xs">
-          <ArrowLeft size={14} /> Kembali ke daftar attempt
+          <ArrowLeft size={14} /> {tr('Kembali ke daftar attempt', 'Back to attempts')}
         </Link>
         <div className="flex flex-wrap items-center gap-2">
           <select
-            aria-label="Filter ujian"
+            aria-label={tr('Filter ujian', 'Filter exam')}
             className="input w-auto py-1.5 text-xs"
             value={examId}
             onChange={(event) => {
@@ -125,7 +126,7 @@ export default function ResellerResultsReport() {
               setParams(next)
             }}
           >
-            <option value="">Semua ujian</option>
+            <option value="">{tr('Semua ujian', 'All exams')}</option>
             {(exams.data?.exams ?? []).map((exam) => (
               <option key={exam.id} value={exam.id}>
                 {exam.title}
@@ -133,7 +134,7 @@ export default function ResellerResultsReport() {
             ))}
           </select>
           <select
-            aria-label="Filter kelas"
+            aria-label={tr('Filter kelas', 'Filter class')}
             className="input w-auto py-1.5 text-xs"
             value={classId}
             onChange={(event) => {
@@ -143,7 +144,7 @@ export default function ResellerResultsReport() {
               setParams(next)
             }}
           >
-            <option value="">Semua kelas</option>
+            <option value="">{tr('Semua kelas', 'All classes')}</option>
             {(classesQuery.data?.classes ?? []).map((cls) => (
               <option key={cls.id} value={cls.id}>
                 {cls.name}
@@ -151,10 +152,10 @@ export default function ResellerResultsReport() {
             ))}
           </select>
           <a href={`/api/t/${slug}/admin/results/export${exportQuery}`} className="btn-ghost px-3 py-1.5 text-xs" download>
-            <Download size={14} /> Ekspor CSV
+            <Download size={14} /> {tr('Ekspor CSV', 'Export CSV')}
           </a>
           <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={() => window.print()}>
-            <Printer size={14} /> Cetak / Simpan PDF
+            <Printer size={14} /> {tr('Cetak / Simpan PDF', 'Print / Save PDF')}
           </button>
         </div>
       </div>
@@ -163,29 +164,29 @@ export default function ResellerResultsReport() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-brand-600">{tenant.data?.tenant.name ?? slug}</p>
-            <h1 className="mt-1 text-2xl font-extrabold">Laporan Hasil Ujian</h1>
+            <h1 className="mt-1 text-2xl font-extrabold">{tr('Laporan Hasil Ujian', 'Exam Results Report')}</h1>
             <p className="mt-1 text-sm text-ink-500">
-              {selectedExam ? selectedExam.title : 'Semua ujian'}
-              {selectedClass ? ` · Kelas ${selectedClass.name}` : ''} · dicetak {formatDateTime(new Date().toISOString())}
+              {selectedExam ? selectedExam.title : tr('Semua ujian', 'All exams')}
+              {selectedClass ? ` · ${tr('Kelas', 'Class')} ${selectedClass.name}` : ''} · {tr('dicetak', 'printed')} {formatDateTime(new Date().toISOString(), lang)}
             </p>
           </div>
-          <p className="text-[11px] text-ink-400">Dokumen ini dihasilkan otomatis oleh Toeflynk.</p>
+          <p className="text-[11px] text-ink-400">{tr('Dokumen ini dihasilkan otomatis oleh Toeflynk.', 'This document is generated automatically by Toeflynk.')}</p>
         </div>
       </header>
 
       {report.isLoading ? (
-        <Spinner label="Memuat laporan…" />
+        <Spinner label={tr('Memuat laporan…', 'Loading report…')} />
       ) : report.error ? (
-        <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">Gagal memuat laporan.</p>
+        <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{tr('Gagal memuat laporan.', 'Failed to load report.')}</p>
       ) : (
         <>
           <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
             {[
-              { label: 'Total attempt', value: summary?.total ?? 0 },
-              { label: 'Dinilai', value: summary?.graded ?? 0 },
-              { label: 'Rata-rata', value: avgLabel },
-              { label: 'Tertinggi', value: summary?.highest ?? 0 },
-              { label: 'Ditandai', value: summary?.flagged ?? 0 },
+              { label: tr('Total attempt', 'Total attempts'), value: summary?.total ?? 0 },
+              { label: tr('Dinilai', 'Graded'), value: summary?.graded ?? 0 },
+              { label: tr('Rata-rata', 'Average'), value: avgLabel },
+              { label: tr('Tertinggi', 'Highest'), value: summary?.highest ?? 0 },
+              { label: tr('Ditandai', 'Flagged'), value: summary?.flagged ?? 0 },
             ].map((item) => (
               <div key={item.label} className="rounded-xl border border-ink-200 p-3">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-400">{item.label}</p>
@@ -196,7 +197,7 @@ export default function ResellerResultsReport() {
 
           {rows.length === 0 ? (
             <p className="rounded-xl border border-dashed border-ink-200 px-4 py-10 text-center text-sm text-ink-500">
-              Belum ada hasil ujian untuk filter ini.
+              {tr('Belum ada hasil ujian untuk filter ini.', 'No exam results for this filter.')}
             </p>
           ) : (
             <div className="overflow-x-auto rounded-xl border border-ink-200">
@@ -204,16 +205,16 @@ export default function ResellerResultsReport() {
                 <thead>
                   <tr className="border-b border-ink-200 bg-ink-50 text-[10px] uppercase tracking-wide text-ink-500">
                     <th className="px-3 py-2">No</th>
-                    <th className="px-3 py-2">Peserta</th>
-                    <th className="px-3 py-2">Ujian</th>
-                    <th className="px-3 py-2">Status</th>
-                    <th className="px-3 py-2">Skor</th>
+                    <th className="px-3 py-2">{tr('Peserta', 'Student')}</th>
+                    <th className="px-3 py-2">{tr('Ujian', 'Exam')}</th>
+                    <th className="px-3 py-2">{tr('Status', 'Status')}</th>
+                    <th className="px-3 py-2">{tr('Skor', 'Score')}</th>
                     {SKILLS.map((skill) => (
                       <th key={skill.key} className="px-2 py-2 text-center">
                         {skill.label}
                       </th>
                     ))}
-                    <th className="px-2 py-2 text-center">Integritas</th>
+                    <th className="px-2 py-2 text-center">{tr('Integritas', 'Integrity')}</th>
                     <th className="px-3 py-2">Flag</th>
                   </tr>
                 </thead>
@@ -227,7 +228,7 @@ export default function ResellerResultsReport() {
                       </td>
                       <td className="px-3 py-2">
                         {row.examTitle}
-                        <p className="text-[10px] text-ink-400">{formatDateTime(row.submittedAt ?? row.startedAt)}</p>
+                        <p className="text-[10px] text-ink-400">{formatDateTime(row.submittedAt ?? row.startedAt, lang)}</p>
                       </td>
                       <td className="px-3 py-2">
                         <StatusBadge status={row.status} label={t(`status.${row.status}`)} />
@@ -240,7 +241,7 @@ export default function ResellerResultsReport() {
                       ))}
                       <td className="px-2 py-2 text-center font-semibold">{row.integrityScore}</td>
                       <td className="px-3 py-2">
-                        {row.flagged ? <Badge tone="red">Ya</Badge> : <span className="text-ink-400">—</span>}
+                        {row.flagged ? <Badge tone="red">{tr('Ya', 'Yes')}</Badge> : <span className="text-ink-400">—</span>}
                       </td>
                     </tr>
                   ))}
@@ -249,7 +250,10 @@ export default function ResellerResultsReport() {
             </div>
           )}
           <p className="mt-3 text-[10px] text-ink-400">
-            Skor section IELTS ditampilkan dalam skala band 0–9; TOEFL ITP/TOEIC dalam skala section masing-masing. Integritas di bawah 70 menandakan banyak pelanggaran.
+            {tr(
+              'Skor section IELTS ditampilkan dalam skala band 0–9; TOEFL ITP/TOEIC dalam skala section masing-masing. Integritas di bawah 70 menandakan banyak pelanggaran.',
+              'IELTS section scores use the 0–9 band scale; TOEFL ITP/TOEIC use their respective section scales. Integrity below 70 indicates many violations.',
+            )}
           </p>
         </>
       )}
