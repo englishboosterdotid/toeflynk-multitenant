@@ -158,8 +158,14 @@ export default function Landing() {
       </section>
 
       <footer className="border-t border-ink-100 bg-white py-8">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-5 text-sm text-ink-500 sm:flex-row">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 text-sm text-ink-500 sm:flex-row">
           <p>© {new Date().getFullYear()} Toeflynk</p>
+          <nav className="flex flex-wrap items-center justify-center gap-4 text-xs font-semibold">
+            <Link to="/legal/terms" className="hover:text-brand-700">Syarat &amp; Ketentuan</Link>
+            <Link to="/legal/privacy" className="hover:text-brand-700">Kebijakan Privasi</Link>
+            <Link to="/legal/refund" className="hover:text-brand-700">Kebijakan Refund</Link>
+            <Link to="/docs/api" className="hover:text-brand-700">Dokumentasi API</Link>
+          </nav>
           <p className="text-xs text-ink-400">TOEFL ITP · TOEIC · IELTS Academic</p>
         </div>
       </footer>

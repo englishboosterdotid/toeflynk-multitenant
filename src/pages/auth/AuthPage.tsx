@@ -158,17 +158,16 @@ export default function AuthPage({
 
           {challengeToken ? (
             <form onSubmit={submitTwoFactor} className="mt-7 space-y-4">
-              <Field label="Kode verifikasi" hint="Contoh: 123456">
+              <Field label="Kode verifikasi" hint="Kode 6 digit dari autentikator, atau kode pemulihan XXXX-XXXX.">
                 <Input
                   required
                   autoFocus
-                  inputMode="numeric"
                   autoComplete="one-time-code"
-                  maxLength={8}
+                  maxLength={12}
                   value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/[^\d]/g, ''))}
-                  placeholder="••••••"
-                  className="text-center font-mono text-lg tracking-[0.4em]"
+                  onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))}
+                  placeholder="123456"
+                  className="text-center font-mono text-lg tracking-[0.3em]"
                 />
               </Field>
               {error ? <Alert tone="error">{error}</Alert> : null}

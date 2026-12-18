@@ -2,8 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Loader2, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Alert, Button, Field, Input, Select, Spinner, Textarea } from '../../components/ui'
+import { Alert, Button, Field, Input, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
 import { api, uploadFile } from '../../lib/api'
+import { dateTime } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
 import { ResellerLayout } from './ResellerLayout'
 
@@ -266,6 +267,78 @@ export default function ResellerSettings() {
           </div>
         </div>
       </div>
+
+      <div className="mt-5">
+        <EmailLogCard slug={slug} />
+      </div>
     </ResellerLayout>
+  )
+}
+
+interface EmailLogRow {
+  id: string
+  to: string
+  subject: string
+  status: 'pending' | 'sent' | 'failed'
+  attempts: number
+  lastError: string | null
+  sentAt: string | null
+  createdAt: string
+}
+
+/** Riwayat email tenant — tanpa isi email, cukup untuk menjawab pertanyaan siswa. */
+function EmailLogCard({ slug }: { slug: string }) {
+  const { data, isLoading } = useQuery({
+    queryKey: ['reseller-emails', slug],
+    queryFn: () => api.get<{ emails: EmailLogRow[] }>(`/api/t/${slug}/admin/emails`),
+  })
+  const rows = data?.emails ?? []
+
+  return (
+    <div className="card p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-bold text-ink-900">Riwayat email</h2>
+          <p className="mt-0.5 text-xs text-ink-500">
+            Status pengiriman 100 email terakhir milik tenant ini (undangan, struk, pengumuman, balasan tiket).
+          </p>
+        </div>
+        <span className="text-[11px] text-ink-400">{rows.length} email</span>
+      </div>
+      {isLoading ? (
+        <Spinner />
+      ) : rows.length === 0 ? (
+        <p className="mt-4 text-xs text-ink-400">Belum ada email yang dikirim.</p>
+      ) : (
+        <div className="table-wrap mt-4">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Penerima</th>
+                <th>Subjek</th>
+                <th>Status</th>
+                <th>Waktu</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td className="text-xs font-medium">{row.to}</td>
+                  <td className="max-w-md truncate text-xs text-ink-600">{row.subject}</td>
+                  <td>
+                    <StatusBadge
+                      status={row.status === 'sent' ? 'paid' : row.status === 'failed' ? 'failed' : 'pending'}
+                      label={row.status === 'sent' ? 'Terkirim' : row.status === 'failed' ? 'Gagal' : 'Antre'}
+                    />
+                    {row.lastError ? <span className="mt-0.5 block max-w-52 truncate text-[10px] text-rose-600">{row.lastError}</span> : null}
+                  </td>
+                  <td className="whitespace-nowrap text-[11px] text-ink-500">{dateTime(row.sentAt ?? row.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   )
 }

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, ilike, inArray, ne, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { defaultSiteDocument } from '../../shared/blocks'
@@ -22,6 +22,7 @@ import {
   examTemplates,
   exams,
   ledger,
+  mailLog,
   orders,
   packages,
   payouts,
@@ -71,6 +72,7 @@ import { importStudentsCsv, studentImportTemplateCsv } from '../services/student
 import { createVoucherBatch, listVouchers } from '../services/vouchers'
 import { normalizeAccessToken } from '../services/exam-access'
 import { createAnnouncement, listAnnouncements } from '../services/announcements'
+import { recordAudit } from '../services/audit'
 import { loadTenantResults, resultsCsv, summarizeResults } from '../services/results-export'
 import { expireSubscriptionOrders, reconcileSubscriptionOrder } from '../services/subscriptions'
 import { setTenantTier } from '../services/tiers'
@@ -190,7 +192,26 @@ resellerRoutes.get('/analytics', async (c) => {
 
 /* ------------------------------ siswa ------------------------------ */
 
-async function loadTenantStudents(tenantId: string) {
+async function loadTenantStudents(
+  tenantId: string,
+  opts: { q?: string; page?: number; limit?: number } = {},
+) {
+  const page = Math.max(1, opts.page ?? 1)
+  const limit = Math.min(10000, Math.max(1, opts.limit ?? 50))
+  const q = opts.q?.trim()
+
+  const conditions = [eq(tenantMembers.tenantId, tenantId), eq(tenantMembers.role, 'student')]
+  if (q) {
+    const pattern = `%${q.replace(/[%_]/g, '\\$&')}%`
+    conditions.push(or(ilike(users.name, pattern), ilike(users.email, pattern))!)
+  }
+
+  const [totalRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(tenantMembers)
+    .innerJoin(users, eq(users.id, tenantMembers.userId))
+    .where(and(...conditions))
+
   const rows = await db
     .select({ user: users, joinedAt: tenantMembers.createdAt, profile: studentProfiles })
     .from(tenantMembers)
@@ -199,54 +220,73 @@ async function loadTenantStudents(tenantId: string) {
       studentProfiles,
       and(eq(studentProfiles.tenantId, tenantId), eq(studentProfiles.userId, users.id)),
     )
-    .where(and(eq(tenantMembers.tenantId, tenantId), eq(tenantMembers.role, 'student')))
+    .where(and(...conditions))
     .orderBy(desc(tenantMembers.createdAt))
+    .limit(limit)
+    .offset((page - 1) * limit)
 
-  const [attemptRows, spendRows] = await Promise.all([
-    db
-      .select({
-        userId: attempts.userId,
-        n: sql<number>`count(*)::int`,
-        last: sql<string>`max(${attempts.startedAt})`,
-      })
-      .from(attempts)
-      .where(eq(attempts.tenantId, tenantId))
-      .groupBy(attempts.userId),
-    db
-      .select({
-        userId: orders.userId,
-        total: sql<number>`coalesce(sum(${orders.amountIdr} - ${orders.discountIdr}), 0)::int`,
-        count: sql<number>`count(*)::int`,
-      })
-      .from(orders)
-      .where(and(eq(orders.tenantId, tenantId), inArray(orders.status, ['paid', 'fulfilled'])))
-      .groupBy(orders.userId),
-  ])
+  const userIds = rows.map((row) => row.user.id)
+  const [attemptRows, spendRows] = userIds.length
+    ? await Promise.all([
+        db
+          .select({
+            userId: attempts.userId,
+            n: sql<number>`count(*)::int`,
+            last: sql<string>`max(${attempts.startedAt})`,
+          })
+          .from(attempts)
+          .where(and(eq(attempts.tenantId, tenantId), inArray(attempts.userId, userIds)))
+          .groupBy(attempts.userId),
+        db
+          .select({
+            userId: orders.userId,
+            total: sql<number>`coalesce(sum(${orders.amountIdr} - ${orders.discountIdr}), 0)::int`,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(orders)
+          .where(
+            and(
+              eq(orders.tenantId, tenantId),
+              inArray(orders.userId, userIds),
+              inArray(orders.status, ['paid', 'fulfilled']),
+            ),
+          )
+          .groupBy(orders.userId),
+      ])
+    : [[], []]
 
   const attemptMap = new Map(attemptRows.map((row) => [row.userId, row]))
   const spendMap = new Map(spendRows.map((row) => [row.userId, row]))
 
-  return rows.map(({ user, joinedAt, profile }) => ({
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    phone: user.phone,
-    status: user.status,
-    joinedAt,
-    attempts: attemptMap.get(user.id)?.n ?? 0,
-    lastAttemptAt: attemptMap.get(user.id)?.last ?? null,
-    lifetimeSpendIdr: spendMap.get(user.id)?.total ?? 0,
-    paidOrders: spendMap.get(user.id)?.count ?? 0,
-    tags: profile?.tags ?? [],
-    note: profile?.note ?? '',
-    source: profile?.source ?? '',
-    lastContactedAt: profile?.lastContactedAt ?? null,
-  }))
+  return {
+    total: totalRow?.n ?? 0,
+    page,
+    limit,
+    students: rows.map(({ user, joinedAt, profile }) => ({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      status: user.status,
+      joinedAt,
+      attempts: attemptMap.get(user.id)?.n ?? 0,
+      lastAttemptAt: attemptMap.get(user.id)?.last ?? null,
+      lifetimeSpendIdr: spendMap.get(user.id)?.total ?? 0,
+      paidOrders: spendMap.get(user.id)?.count ?? 0,
+      tags: profile?.tags ?? [],
+      note: profile?.note ?? '',
+      source: profile?.source ?? '',
+      lastContactedAt: profile?.lastContactedAt ?? null,
+    })),
+  }
 }
 
 resellerRoutes.get('/students', async (c) => {
   const tenant = tenantOf(c)
-  return c.json({ students: await loadTenantStudents(tenant.id) })
+  const page = Math.max(1, Number(c.req.query('page')) || 1)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
+  const q = c.req.query('q') || undefined
+  return c.json(await loadTenantStudents(tenant.id, { q, page, limit }))
 })
 
 const manualAccessSchema = z.object({
@@ -454,6 +494,158 @@ resellerRoutes.post('/students/:id/entitlements', async (c) => {
   return c.json({ entitlement }, 201)
 })
 
+/* ---------------------------- tim & email --------------------------- */
+
+const isTenantOwner = (c: any) => {
+  const user = c.get('user')
+  if (user?.isSuperadmin) return true
+  return c.get('membership')?.role === 'owner'
+}
+
+resellerRoutes.get('/staff', async (c) => {
+  const tenant = tenantOf(c)
+  if (!isTenantOwner(c)) return c.json({ error: 'Hanya pemilik tenant yang dapat mengelola staf' }, 403)
+  const rows = await db
+    .select({
+      userId: users.id,
+      name: users.name,
+      email: users.email,
+      role: tenantMembers.role,
+      joinedAt: tenantMembers.createdAt,
+    })
+    .from(tenantMembers)
+    .innerJoin(users, eq(users.id, tenantMembers.userId))
+    .where(and(eq(tenantMembers.tenantId, tenant.id), inArray(tenantMembers.role, ['owner', 'staff'])))
+    .orderBy(asc(tenantMembers.createdAt))
+  return c.json({ staff: rows })
+})
+
+resellerRoutes.post('/staff', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  if (!isTenantOwner(c)) return c.json({ error: 'Hanya pemilik tenant yang dapat menambah staf' }, 403)
+  const body = z
+    .object({ name: z.string().min(2).max(80), email: z.string().email().max(160) })
+    .parse(await c.req.json())
+  const email = normalizeStudentEmail(body.email)
+
+  const [existingUser] = await db.select().from(users).where(eq(users.email, email)).limit(1)
+  if (existingUser && existingUser.status !== 'active') {
+    return c.json({ error: 'Email ini terdaftar pada akun yang tidak aktif.' }, 409)
+  }
+  if (existingUser) {
+    const [existingMember] = await db
+      .select({ role: tenantMembers.role })
+      .from(tenantMembers)
+      .where(and(eq(tenantMembers.tenantId, tenant.id), eq(tenantMembers.userId, existingUser.id)))
+      .limit(1)
+    if (existingMember && (existingMember.role === 'owner' || existingMember.role === 'staff')) {
+      return c.json({ error: 'Email ini sudah menjadi staf tenant.' }, 409)
+    }
+  }
+
+  const result = await db.transaction(async (tx) => {
+    const student = await findOrCreateStudent(
+      {
+        tenantId: tenant.id,
+        name: body.name,
+        email,
+        locale: tenant.defaultLocale,
+      },
+      tx,
+    )
+    await tx
+      .update(tenantMembers)
+      .set({ role: 'staff' })
+      .where(and(eq(tenantMembers.tenantId, tenant.id), eq(tenantMembers.userId, student.userId)))
+    return student
+  })
+
+  if (result.created) {
+    const token = newToken()
+    await db.insert(passwordResets).values({
+      id: newId('rst'),
+      userId: result.userId,
+      tokenHash: sha256(token),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    })
+    queueMail(
+      setPasswordMail({
+        to: email,
+        name: body.name.trim(),
+        url: `${config.publicBaseUrl}/reset?token=${encodeURIComponent(token)}`,
+        brand: tenant.name,
+        brandColor: (tenant.brandJson as any)?.primary,
+      }),
+      { tenantId: tenant.id },
+    )
+  }
+
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: actor.id,
+    action: 'staff.add',
+    entity: 'tenant_member',
+    entityId: result.userId,
+    after: { email, name: body.name.trim(), createdAccount: result.created },
+  })
+  return c.json(
+    {
+      member: { userId: result.userId, name: existingUser?.name ?? body.name.trim(), email, role: 'staff' },
+      created: result.created,
+    },
+    201,
+  )
+})
+
+resellerRoutes.delete('/staff/:userId', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  if (!isTenantOwner(c)) return c.json({ error: 'Hanya pemilik tenant yang dapat menghapus staf' }, 403)
+  const [member] = await db
+    .select({ id: tenantMembers.id })
+    .from(tenantMembers)
+    .where(
+      and(
+        eq(tenantMembers.tenantId, tenant.id),
+        eq(tenantMembers.userId, c.req.param('userId')),
+        eq(tenantMembers.role, 'staff'),
+      ),
+    )
+    .limit(1)
+  if (!member) return c.json({ error: 'Staf tidak ditemukan (pemilik tenant tidak dapat dihapus)' }, 404)
+  await db.delete(tenantMembers).where(eq(tenantMembers.id, member.id))
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: actor.id,
+    action: 'staff.remove',
+    entity: 'tenant_member',
+    entityId: c.req.param('userId'),
+  })
+  return c.json({ ok: true })
+})
+
+/** Riwayat email tenant (tanpa payload sensitif) untuk kebutuhan dukungan. */
+resellerRoutes.get('/emails', async (c) => {
+  const tenant = tenantOf(c)
+  const rows = await db
+    .select({
+      id: mailLog.id,
+      to: mailLog.to,
+      subject: mailLog.subject,
+      status: mailLog.status,
+      attempts: mailLog.attempts,
+      lastError: mailLog.lastError,
+      sentAt: mailLog.sentAt,
+      createdAt: mailLog.createdAt,
+    })
+    .from(mailLog)
+    .where(eq(mailLog.tenantId, tenant.id))
+    .orderBy(desc(mailLog.createdAt))
+    .limit(100)
+  return c.json({ emails: rows })
+})
+
 /* ---------------------------- pengumuman ---------------------------- */
 
 resellerRoutes.use(
@@ -484,7 +676,66 @@ resellerRoutes.post('/announcements', async (c) => {
     sendEmail: body.email,
     actorId: actor.id,
   })
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: actor.id,
+    action: 'announcement.create',
+    entity: 'announcement',
+    entityId: result.announcement.id,
+    after: { title: result.announcement.title, recipients: result.recipients, email: Boolean(body.email) },
+  })
   return c.json(result, 201)
+})
+
+/** Perpanjang, reset kuota, atau cabut entitlement peserta. */
+resellerRoutes.patch('/entitlements/:id', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  const body = z
+    .object({
+      action: z.enum(['extend', 'reset', 'revoke']),
+      days: z.number().int().min(1).max(3650).optional(),
+    })
+    .parse(await c.req.json())
+
+  const [ent] = await db
+    .select()
+    .from(entitlements)
+    .where(and(eq(entitlements.id, c.req.param('id')), eq(entitlements.tenantId, tenant.id)))
+    .limit(1)
+  if (!ent) return c.json({ error: 'Entitlement tidak ditemukan' }, 404)
+
+  const now = new Date()
+  const patch: Record<string, any> = {}
+  if (body.action === 'extend') {
+    const days = body.days ?? 30
+    const base = ent.expiresAt.getTime() > now.getTime() ? ent.expiresAt : now
+    patch.expiresAt = new Date(base.getTime() + days * 24 * 60 * 60 * 1000)
+    if (ent.status !== 'revoked') patch.status = 'active'
+  } else if (body.action === 'reset') {
+    if (ent.status === 'revoked') return c.json({ error: 'Akses sudah dicabut — perpanjang tidak akan mengaktifkannya kembali.' }, 400)
+    patch.attemptsUsed = 0
+    if (ent.expiresAt.getTime() > now.getTime()) patch.status = 'active'
+  } else {
+    patch.status = 'revoked'
+  }
+
+  const [updated] = await db
+    .update(entitlements)
+    .set(patch)
+    .where(and(eq(entitlements.id, ent.id), eq(entitlements.tenantId, tenant.id)))
+    .returning()
+
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: actor.id,
+    action: `entitlement.${body.action}`,
+    entity: 'entitlement',
+    entityId: ent.id,
+    before: { status: ent.status, attemptsUsed: ent.attemptsUsed, expiresAt: ent.expiresAt },
+    after: patch,
+  })
+  return c.json({ entitlement: updated })
 })
 
 /* --------------------------- impor peserta -------------------------- */
@@ -636,7 +887,7 @@ const csvCell = (value: unknown) => {
 
 resellerRoutes.get('/students/export', async (c) => {
   const tenant = tenantOf(c)
-  const students = await loadTenantStudents(tenant.id)
+  const students = (await loadTenantStudents(tenant.id, { q: c.req.query('q') || undefined, limit: 10000 })).students
   const headers = ['nama', 'email', 'telepon', 'status', 'bergabung', 'attempt', 'pesanan_lunas', 'total_belanja', 'tag', 'sumber', 'catatan']
   const rows = students.map((student) => [
     student.name,
@@ -768,6 +1019,14 @@ resellerRoutes.post('/packages', async (c) => {
       sort: body.sort,
     })
     .returning()
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'package.create',
+    entity: 'package',
+    entityId: created.id,
+    after: { name: created.name, priceIdr: created.priceIdr, durationDays: created.durationDays, attemptLimit: created.attemptLimit },
+  })
   return c.json({ package: created }, 201)
 })
 
@@ -799,15 +1058,34 @@ resellerRoutes.patch('/packages/:id', async (c) => {
     .where(and(eq(packages.id, c.req.param('id')), eq(packages.tenantId, tenant.id)))
     .returning()
   if (!updated) return c.json({ error: 'Paket tidak ditemukan' }, 404)
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'package.update',
+    entity: 'package',
+    entityId: updated.id,
+    after: patch,
+  })
   return c.json({ package: updated })
 })
 
 resellerRoutes.delete('/packages/:id', async (c) => {
   const tenant = tenantOf(c)
-  await db
+  const [updated] = await db
     .update(packages)
     .set({ isActive: false })
     .where(and(eq(packages.id, c.req.param('id')), eq(packages.tenantId, tenant.id)))
+    .returning({ id: packages.id, name: packages.name })
+  if (updated) {
+    await recordAudit({
+      tenantId: tenant.id,
+      actorId: c.get('user')?.id,
+      action: 'package.deactivate',
+      entity: 'package',
+      entityId: updated.id,
+      after: { name: updated.name },
+    })
+  }
   return c.json({ ok: true })
 })
 
@@ -941,6 +1219,21 @@ resellerRoutes.patch('/exams/:id', async (c) => {
     .set(patch)
     .where(and(eq(exams.id, existing.id), eq(exams.tenantId, tenant.id)))
     .returning()
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'exam.update',
+    entity: 'exam',
+    entityId: updated.id,
+    after: {
+      title: updated.title,
+      isActive: updated.isActive,
+      scheduleStart: updated.scheduleStart,
+      scheduleEnd: updated.scheduleEnd,
+      tokenChanged: body.accessToken !== undefined,
+      settings: updated.settingsJson ?? null,
+    },
+  })
   return c.json({ exam: updated })
 })
 
@@ -948,15 +1241,46 @@ resellerRoutes.patch('/exams/:id', async (c) => {
 
 resellerRoutes.get('/orders', async (c) => {
   const tenant = tenantOf(c)
+  const tab = c.req.query('status') || 'all'
+  const page = Math.max(1, Number(c.req.query('page')) || 1)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
+  const filters = [eq(orders.tenantId, tenant.id)]
+  if (tab === 'paid') filters.push(inArray(orders.status, ['paid', 'fulfilled']))
+  else if (tab === 'pending') filters.push(eq(orders.status, 'pending'))
+  else if (tab === 'refunded') filters.push(eq(orders.status, 'refunded'))
+
+  const [totalRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(orders)
+    .where(and(...filters))
+
+  const countRows = await db
+    .select({ status: orders.status, n: sql<number>`count(*)::int` })
+    .from(orders)
+    .where(eq(orders.tenantId, tenant.id))
+    .groupBy(orders.status)
+  const counts = { all: 0, paid: 0, pending: 0, refunded: 0 }
+  for (const row of countRows) {
+    counts.all += row.n
+    if (row.status === 'paid' || row.status === 'fulfilled') counts.paid += row.n
+    else if (row.status === 'pending') counts.pending += row.n
+    else if (row.status === 'refunded') counts.refunded += row.n
+  }
+
   const rows = await db
     .select({ order: orders, pkg: packages, user: users })
     .from(orders)
     .innerJoin(packages, eq(packages.id, orders.packageId))
     .innerJoin(users, eq(users.id, orders.userId))
-    .where(eq(orders.tenantId, tenant.id))
+    .where(and(...filters))
     .orderBy(desc(orders.createdAt))
-    .limit(200)
+    .limit(limit)
+    .offset((page - 1) * limit)
   return c.json({
+    total: totalRow?.n ?? 0,
+    page,
+    limit,
+    counts,
     orders: rows.map(({ order, pkg, user }) => ({
       ...order,
       packageName: pkg.name,
@@ -1000,6 +1324,85 @@ resellerRoutes.post('/orders/:id/resend-access', async (c) => {
   }
 
   return c.json({ ok: true, message: 'Tautan akses dikirim ke email siswa.' })
+})
+
+/**
+ * Tindak lanjut refund/chargeback: cabut entitlement dari order yang sudah
+ * ditandai `refunded` oleh webhook, dan nonaktifkan sertifikat yang terbit
+ * dari attempt peserta tersebut.
+ */
+resellerRoutes.post('/orders/:id/revoke-access', async (c) => {
+  const tenant = tenantOf(c)
+  const actor = c.get('user')!
+  const body = z.object({ reason: z.string().min(3).max(300).optional() }).parse(await c.req.json().catch(() => ({})))
+
+  const [order] = await db
+    .select()
+    .from(orders)
+    .where(and(eq(orders.id, c.req.param('id')), eq(orders.tenantId, tenant.id)))
+    .limit(1)
+  if (!order) return c.json({ error: 'Pesanan tidak ditemukan' }, 404)
+  if (order.status !== 'refunded') {
+    return c.json({ error: 'Hanya pesanan berstatus refunded yang bisa dicabut aksesnya' }, 400)
+  }
+
+  const reason = body.reason?.trim() || `Refund/chargeback ${order.invoiceNo}`
+  const now = new Date()
+  const ents = await db
+    .select({ id: entitlements.id })
+    .from(entitlements)
+    .where(and(eq(entitlements.tenantId, tenant.id), eq(entitlements.orderId, order.id)))
+
+  let revokedEntitlements = 0
+  let revokedCertificates = 0
+  if (ents.length) {
+    const entIds = ents.map((row) => row.id)
+    const updated = await db
+      .update(entitlements)
+      .set({ status: 'revoked' })
+      .where(
+        and(
+          eq(entitlements.tenantId, tenant.id),
+          inArray(entitlements.id, entIds),
+          ne(entitlements.status, 'revoked'),
+        ),
+      )
+      .returning({ id: entitlements.id })
+    revokedEntitlements = updated.length
+
+    const attemptRows = await db
+      .select({ id: attempts.id })
+      .from(attempts)
+      .where(and(eq(attempts.tenantId, tenant.id), inArray(attempts.entitlementId, entIds)))
+    if (attemptRows.length) {
+      const certs = await db
+        .update(certificates)
+        .set({ status: 'revoked', revokedAt: now, revokedReason: reason })
+        .where(
+          and(
+            eq(certificates.tenantId, tenant.id),
+            inArray(
+              certificates.attemptId,
+              attemptRows.map((row) => row.id),
+            ),
+            eq(certificates.status, 'valid'),
+          ),
+        )
+        .returning({ id: certificates.id })
+      revokedCertificates = certs.length
+    }
+  }
+
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: actor.id,
+    action: 'order.revoke_access',
+    entity: 'order',
+    entityId: order.id,
+    after: { invoiceNo: order.invoiceNo, revokedEntitlements, revokedCertificates, reason },
+  })
+
+  return c.json({ ok: true, revokedEntitlements, revokedCertificates })
 })
 
 resellerRoutes.get('/ledger', async (c) => {
@@ -1049,6 +1452,14 @@ resellerRoutes.post('/payouts', async (c) => {
       requestedBy: user.id,
     })
     .returning()
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: user.id,
+    action: 'payout.request',
+    entity: 'payout',
+    entityId: created.id,
+    after: { amountIdr: created.amountIdr, bank: body.bank },
+  })
   return c.json({ payout: created }, 201)
 })
 
@@ -1058,9 +1469,19 @@ resellerRoutes.get('/attempts', async (c) => {
   const tenant = tenantOf(c)
   const flaggedOnly = c.req.query('flagged') === '1'
   const examId = c.req.query('examId') || undefined
+  const page = Math.max(1, Number(c.req.query('page')) || 1)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
   const filters = [eq(attempts.tenantId, tenant.id)]
   if (flaggedOnly) filters.push(eq(attempts.flagged, true))
   if (examId) filters.push(eq(attempts.examId, examId))
+
+  const [totalRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(attempts)
+    .innerJoin(exams, eq(exams.id, attempts.examId))
+    .innerJoin(users, eq(users.id, attempts.userId))
+    .where(and(...filters))
+
   const rows = await db
     .select({ attempt: attempts, exam: exams, user: users })
     .from(attempts)
@@ -1068,8 +1489,12 @@ resellerRoutes.get('/attempts', async (c) => {
     .innerJoin(users, eq(users.id, attempts.userId))
     .where(and(...filters))
     .orderBy(desc(attempts.startedAt))
-    .limit(200)
+    .limit(limit)
+    .offset((page - 1) * limit)
   return c.json({
+    total: totalRow?.n ?? 0,
+    page,
+    limit,
     attempts: rows.map(({ attempt, exam, user }) => ({
       id: attempt.id,
       student: user.name,
@@ -1233,6 +1658,14 @@ resellerRoutes.post('/certificates/:id/revoke', async (c) => {
     .where(and(eq(certificates.id, c.req.param('id')), eq(certificates.tenantId, tenant.id)))
     .returning()
   if (!updated) return c.json({ error: 'Sertifikat tidak ditemukan' }, 404)
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'certificate.revoke',
+    entity: 'certificate',
+    entityId: updated.id,
+    after: { serial: updated.serial, reason: body.reason },
+  })
   return c.json({ certificate: updated })
 })
 
@@ -1373,6 +1806,14 @@ resellerRoutes.patch('/settings', async (c) => {
   if (body.contact !== undefined) patch.contactJson = body.contact
 
   const [updated] = await db.update(tenants).set(patch).where(eq(tenants.id, tenant.id)).returning()
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'tenant.settings_update',
+    entity: 'tenant',
+    entityId: tenant.id,
+    after: Object.keys(patch).length ? patch : { noop: true },
+  })
   return c.json({ tenant: updated })
 })
 
@@ -1439,6 +1880,14 @@ resellerRoutes.post('/promo', async (c) => {
     .onConflictDoNothing({ target: [promoCodes.tenantId, promoCodes.code] })
     .returning()
   if (!promo) return c.json({ error: 'Kode promo sudah dipakai' }, 409)
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'promo.create',
+    entity: 'promo',
+    entityId: promo.id,
+    after: { code: promo.code, type: promo.type, value: promo.value },
+  })
   return c.json({ promo }, 201)
 })
 
@@ -1462,6 +1911,14 @@ resellerRoutes.patch('/promo/:id', async (c) => {
     .where(and(eq(promoCodes.id, c.req.param('id')), eq(promoCodes.tenantId, tenant.id)))
     .returning()
   if (!updated) return c.json({ error: 'Kode promo tidak ditemukan' }, 404)
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'promo.update',
+    entity: 'promo',
+    entityId: updated.id,
+    after: body,
+  })
   return c.json({ promo: updated })
 })
 
@@ -1537,6 +1994,14 @@ resellerRoutes.post('/affiliate', async (c) => {
     .onConflictDoNothing({ target: [affiliates.tenantId, affiliates.code] })
     .returning()
   if (!row) return c.json({ error: 'Kode afiliasi sudah dipakai' }, 409)
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'affiliate.create',
+    entity: 'affiliate',
+    entityId: row.id,
+    after: { code: row.code, commissionBps: row.commissionBps },
+  })
   return c.json({ affiliate: row }, 201)
 })
 
@@ -1557,6 +2022,14 @@ resellerRoutes.patch('/affiliate/:id', async (c) => {
     .where(and(eq(affiliates.id, c.req.param('id')), eq(affiliates.tenantId, tenant.id)))
     .returning()
   if (!updated) return c.json({ error: 'Afiliasi tidak ditemukan' }, 404)
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'affiliate.update',
+    entity: 'affiliate',
+    entityId: updated.id,
+    after: body,
+  })
   return c.json({ affiliate: updated })
 })
 

@@ -41,6 +41,15 @@ export const config = {
     from: env('MAIL_FROM', 'Toeflynk <no-reply@toeflynk.local>'),
     replyTo: env('MAIL_REPLY_TO') || undefined,
   },
+  /**
+   * Gateway WhatsApp generik (mis. Fonnte/Wablas via adapter HTTP). Bila URL
+   * atau token kosong, pesan hanya ditulis ke log (mode demo) — sama seperti email.
+   */
+  whatsapp: {
+    provider: env('WHATSAPP_PROVIDER', 'auto') as 'auto' | 'console' | 'gateway',
+    gatewayUrl: env('WHATSAPP_GATEWAY_URL'),
+    gatewayToken: env('WHATSAPP_GATEWAY_TOKEN'),
+  },
   r2: {
     accountId: env('R2_ACCOUNT_ID'),
     accessKeyId: env('R2_ACCESS_KEY_ID'),

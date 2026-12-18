@@ -9,6 +9,7 @@ import { config } from '../config'
 import { db } from '../db/client'
 import { orders, packages, tenants, users } from '../db/schema'
 import { orderReminderMail, queueMail } from './mail'
+import { orderReminderWhatsApp, sendWhatsAppSafe } from './whatsapp'
 
 /** Kirim pengingat bila sisa waktu <= 90 menit (worker jalan tiap 5 menit). */
 export const REMINDER_LEAD_MINUTES = 90
@@ -78,6 +79,8 @@ export async function sendPendingOrderReminders(now = new Date(), limit = 50) {
 
     const email = user.email
     const url = `${config.publicBaseUrl}/${tenant.slug}/status-pesanan?invoice=${encodeURIComponent(order.invoiceNo)}&email=${encodeURIComponent(email)}`
+    const amountLabel = `Rp ${order.amountIdr.toLocaleString('id-ID')}`
+    const expiresLabel = formatExpiryLabel(order.expiresAt)
     queueMail(
       orderReminderMail({
         to: email,
@@ -86,12 +89,26 @@ export async function sendPendingOrderReminders(now = new Date(), limit = 50) {
         brandColor: (tenant.brandJson as any)?.primary,
         invoiceNo: order.invoiceNo,
         packageName: pkg.name,
-        amountLabel: `Rp ${order.amountIdr.toLocaleString('id-ID')}`,
-        expiresAt: formatExpiryLabel(order.expiresAt),
+        amountLabel,
+        expiresAt: expiresLabel,
         url,
       }),
       { tenantId: tenant.id },
     )
+    if (user.phone) {
+      sendWhatsAppSafe({
+        to: user.phone,
+        text: orderReminderWhatsApp({
+          name: user.name,
+          brand: tenant.name,
+          packageName: pkg.name,
+          invoiceNo: order.invoiceNo,
+          amountLabel,
+          expiresAt: expiresLabel,
+          url,
+        }),
+      })
+    }
     sent++
   }
 

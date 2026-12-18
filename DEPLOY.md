@@ -284,3 +284,31 @@ docker compose -f docker-compose.prod.yml restart app
 ```bash
 docker compose -f docker-compose.prod.yml exec db psql -U toeflynk -d toeflynk
 ```
+
+---
+
+## Backup & restore database
+
+Skrip tersedia di `scripts/backup-db.sh` dan `scripts/restore-db.sh` (memakai `docker exec` ke container `toeflynk-db`; sesuaikan `DB_CONTAINER`/`POSTGRES_*` bila nama container berbeda).
+
+```bash
+# backup manual (format custom + gzip, retensi default 14 hari)
+./scripts/backup-db.sh /var/backups/toeflynk
+
+# restore (PERINGATAN: menimpa data yang ada)
+./scripts/restore-db.sh /var/backups/toeflynk/toeflynk-20261218-020000.dump.gz
+```
+
+Contoh cron harian pukul 02.00:
+
+```cron
+0 2 * * * cd /opt/toeflynk && ./scripts/backup-db.sh /var/backups/toeflynk >> /var/log/toeflynk-backup.log 2>&1
+```
+
+Salin file backup ke luar server (mis. bucket R2/S3 lewat `rclone`) minimal sekali sehari — backup yang hanya ada di server yang sama tidak melindungi dari kegagalan disk. Uji restore secara berkala di database terpisah.
+
+## Catatan skala
+
+- **Rate limit & cache bersifat in-memory per proses.** Satu container `app` sudah cukup untuk skala awal. Jika menjalankan lebih dari satu instance/replika, pindahkan penyimpanan rate limit (dan worker berkala: sapuan order, retry email/webhook, pengingat) ke Redis atau jalankan worker di satu instance saja.
+- **Backup** wajib sebelum migrasi besar; migrasi berjalan otomatis saat boot dan tidak di-rollback otomatis.
+- **Email/WhatsApp**: isi `RESEND_API_KEY` dan (opsional) `WHATSAPP_GATEWAY_URL`/`WHATSAPP_GATEWAY_TOKEN` di produksi; tanpa itu pengiriman hanya masuk log dan `/api/health` melaporkan `mail: "console"` / `whatsapp: "console"`.

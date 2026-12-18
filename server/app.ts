@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { eq, sql } from 'drizzle-orm'
 import { config, hasR2 } from './config'
 import { mailProvider } from './services/mail'
+import { whatsappProvider } from './services/whatsapp'
 import { stats as rateLimitStats } from './services/rate-limit'
 import { db } from './db/client'
 import { siteDocuments, tenants } from './db/schema'
@@ -42,6 +43,7 @@ app.get('/api/health', async (c) => {
     db: 'up',
     tenants: row?.count ?? 0,
     mail: mailProvider(),
+    whatsapp: whatsappProvider(),
     storage: hasR2 ? 'r2' : 'local',
     rateLimit: rateLimitStats().entries,
     time: new Date().toISOString(),

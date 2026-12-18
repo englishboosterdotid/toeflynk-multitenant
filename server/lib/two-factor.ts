@@ -2,7 +2,7 @@
  * 2FA berbasis TOTP (RFC 6238) + token tantangan login sementara.
  * Tanpa dependensi eksternal — cukup node:crypto.
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 
@@ -95,6 +95,43 @@ export function totpUri(params: {
   const period = params.period ?? 30
   const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(params.email)}`
   return `otpauth://totp/${label}?secret=${params.secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=${digits}&period=${period}`
+}
+
+/* --------------------------- kode pemulihan --------------------------- */
+
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+export const RECOVERY_CODE_COUNT = 8
+
+export function normalizeRecoveryCode(code: string) {
+  return code.toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
+
+/** Hanya hash yang disimpan; plaintext ditampilkan sekali ke pengguna. */
+export function hashRecoveryCode(code: string) {
+  return createHash('sha256').update(normalizeRecoveryCode(code)).digest('hex')
+}
+
+export function generateRecoveryCodes(count = RECOVERY_CODE_COUNT): string[] {
+  const codes: string[] = []
+  while (codes.length < count) {
+    let raw = ''
+    for (let i = 0; i < 8; i++) raw += RECOVERY_ALPHABET[randomInt(RECOVERY_ALPHABET.length)]
+    const code = `${raw.slice(0, 4)}-${raw.slice(4)}`
+    if (!codes.includes(code)) codes.push(code)
+  }
+  return codes
+}
+
+/** Pakai satu kode pemulihan: bila cocok, hash-nya dihapus dari daftar. */
+export function consumeRecoveryCode(
+  hashes: string[] | null | undefined,
+  code: string,
+): { ok: boolean; remaining: string[] } {
+  const list = Array.isArray(hashes) ? hashes : []
+  const target = hashRecoveryCode(code)
+  const index = list.indexOf(target)
+  if (index === -1) return { ok: false, remaining: list }
+  return { ok: true, remaining: list.filter((_, i) => i !== index) }
 }
 
 const safeEqualText = (a: string, b: string) => {

@@ -8,6 +8,7 @@ import AuthPage from './pages/auth/AuthPage'
 import { ForgotPassword, ResetPassword } from './pages/auth/PasswordPages'
 import SecurityPage from './pages/auth/SecurityPage'
 import ApiDocs from './pages/platform/ApiDocs'
+import LegalPage from './pages/platform/LegalPage'
 import Landing from './pages/platform/Landing'
 import TenantSite from './pages/public/TenantSite'
 import CheckoutPage from './pages/public/CheckoutPage'
@@ -27,6 +28,7 @@ import ResellerPackages from './pages/reseller/Packages'
 import ResellerPromos from './pages/reseller/Promos'
 import ResellerVouchers from './pages/reseller/Vouchers'
 import ResellerAnnouncements from './pages/reseller/Announcements'
+import ResellerTeam from './pages/reseller/Team'
 import ResellerAffiliates from './pages/reseller/Affiliates'
 import ResellerIntegrations from './pages/reseller/Integrations'
 import ResellerSupport from './pages/reseller/Support'
@@ -156,6 +158,9 @@ export default function App() {
         <Route path="/forgot" element={<ForgotPassword />} />
         <Route path="/reset" element={<ResetPassword />} />
         <Route path="/docs/api" element={<ApiDocs />} />
+        <Route path="/legal/terms" element={<LegalPage kind="terms" />} />
+        <Route path="/legal/privacy" element={<LegalPage kind="privacy" />} />
+        <Route path="/legal/refund" element={<LegalPage kind="refund" />} />
         <Route
           path="/keamanan"
           element={
@@ -380,6 +385,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerAnnouncements />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/tim"
+          element={
+            <RequireStaff>
+              <ResellerTeam />
             </RequireStaff>
           }
         />

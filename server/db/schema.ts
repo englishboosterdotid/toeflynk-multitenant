@@ -42,6 +42,8 @@ export const users = pgTable(
     /** Rahasia TOTP (base32). Aktif hanya bila `twoFactorEnabled` true. */
     twoFactorSecret: text('two_factor_secret'),
     twoFactorEnabled: boolean('two_factor_enabled').notNull().default(false),
+    /** Hash SHA256 kode pemulihan 2FA sekali pakai (plaintext hanya ditampilkan sekali). */
+    twoFactorRecoveryCodes: jsonb('two_factor_recovery_codes').$type<string[]>(),
     createdAt: created,
   },
   (t) => ({
@@ -535,6 +537,8 @@ export const orders = pgTable(
     expiresAt: ts('expires_at').notNull(),
     /** Kapan email pengingat pembayaran terakhir dikirim (null = belum). */
     reminderSentAt: ts('reminder_sent_at'),
+    /** Diisi saat refund/chargeback diterima dari provider (status jadi refunded). */
+    reversedAt: ts('reversed_at'),
     createdAt: created,
   },
   (t) => ({

@@ -54,6 +54,12 @@ export default function SecurityPage() {
   const [disableOpen, setDisableOpen] = useState(false)
   const [disableForm, setDisableForm] = useState({ password: '', code: '' })
   const [disableError, setDisableError] = useState('')
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
+  const [regenOpen, setRegenOpen] = useState(false)
+  const [regenPassword, setRegenPassword] = useState('')
+  const [regenError, setRegenError] = useState('')
+  const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' })
+  const [pwError, setPwError] = useState('')
 
   const sessions = useQuery({
     queryKey: ['auth-sessions'],
@@ -90,17 +96,52 @@ export default function SecurityPage() {
   })
 
   const enable = useMutation({
-    mutationFn: () => api.post('/api/auth/2fa/enable', { code: code.trim() }),
-    onSuccess: async () => {
+    mutationFn: () => api.post<{ ok: boolean; recoveryCodes?: string[] }>('/api/auth/2fa/enable', { code: code.trim() }),
+    onSuccess: async (data) => {
       await refresh()
       setSetup(null)
       setQr('')
       setCode('')
       setError('')
+      setRecoveryCodes(data.recoveryCodes ?? [])
       setNotice('Verifikasi dua langkah aktif. Saat masuk berikutnya Anda akan diminta kode 6 digit.')
     },
     onError: (err) => setError(err instanceof ApiError ? err.message : 'Kode verifikasi tidak valid'),
   })
+
+  const regenerate = useMutation({
+    mutationFn: () =>
+      api.post<{ recoveryCodes: string[] }>('/api/auth/2fa/recovery-codes', { password: regenPassword }),
+    onSuccess: (data) => {
+      setRecoveryCodes(data.recoveryCodes)
+      setRegenOpen(false)
+      setRegenPassword('')
+      setRegenError('')
+      setNotice('Kode pemulihan baru dibuat. Kode lama sudah tidak berlaku.')
+    },
+    onError: (err) => setRegenError(err instanceof ApiError ? err.message : 'Gagal membuat kode pemulihan'),
+  })
+
+  const changePassword = useMutation({
+    mutationFn: () =>
+      api.post('/api/auth/password/change', {
+        currentPassword: pwForm.current,
+        newPassword: pwForm.next,
+      }),
+    onSuccess: () => {
+      setPwForm({ current: '', next: '', confirm: '' })
+      setPwError('')
+      setNotice('Kata sandi diperbarui. Sesi di perangkat lain telah dikeluarkan.')
+      void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] })
+    },
+    onError: (err) => setPwError(err instanceof ApiError ? err.message : 'Gagal mengganti kata sandi'),
+  })
+
+  const copyRecovery = () => {
+    void navigator.clipboard.writeText(recoveryCodes.join('\n'))
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
 
   const disable = useMutation({
     mutationFn: () => api.post('/api/auth/2fa/disable', disableForm),
@@ -186,11 +227,28 @@ export default function SecurityPage() {
           </div>
 
           {user?.twoFactorEnabled ? (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-              <span>Akun Anda dilindungi verifikasi dua langkah.</span>
-              <Button variant="ghost" onClick={() => { setDisableOpen(true); setDisableError(''); setDisableForm({ password: '', code: '' }) }}>
-                Nonaktifkan 2FA
-              </Button>
+            <div className="mt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+                <span>Akun Anda dilindungi verifikasi dua langkah.</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setRegenOpen(true)
+                      setRegenPassword('')
+                      setRegenError('')
+                    }}
+                  >
+                    Buat ulang kode pemulihan
+                  </Button>
+                  <Button variant="ghost" onClick={() => { setDisableOpen(true); setDisableError(''); setDisableForm({ password: '', code: '' }) }}>
+                    Nonaktifkan 2FA
+                  </Button>
+                </div>
+              </div>
+              <p className="text-[11px] text-ink-400">
+                Kode pemulihan dipakai sekali saat aplikasi autentikator tidak dapat diakses. Setiap kode hanya berlaku satu kali.
+              </p>
             </div>
           ) : setup ? (
             <div className="mt-5 space-y-4">
@@ -240,6 +298,59 @@ export default function SecurityPage() {
               </Button>
             </div>
           )}
+        </section>
+
+        <section className="card mt-5 p-6">
+          <h2 className="flex items-center gap-2 text-base font-bold">
+            <KeyRound size={18} className="text-brand-600" /> Ganti kata sandi
+          </h2>
+          <p className="mt-1 text-sm text-ink-500">
+            Setelah kata sandi diganti, semua sesi di perangkat lain otomatis dikeluarkan.
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <Field label="Kata sandi saat ini">
+              <PasswordInput
+                value={pwForm.current}
+                autoComplete="current-password"
+                onChange={(e) => setPwForm((prev) => ({ ...prev, current: e.target.value }))}
+              />
+            </Field>
+            <Field label="Kata sandi baru" hint="Minimal 8 karakter.">
+              <PasswordInput
+                value={pwForm.next}
+                autoComplete="new-password"
+                onChange={(e) => setPwForm((prev) => ({ ...prev, next: e.target.value }))}
+              />
+            </Field>
+            <Field label="Ulangi kata sandi baru">
+              <PasswordInput
+                value={pwForm.confirm}
+                autoComplete="new-password"
+                onChange={(e) => setPwForm((prev) => ({ ...prev, confirm: e.target.value }))}
+              />
+            </Field>
+          </div>
+          {pwForm.confirm && pwForm.next !== pwForm.confirm ? (
+            <p className="mt-2 text-xs text-rose-600">Konfirmasi kata sandi tidak sama.</p>
+          ) : null}
+          {pwError ? (
+            <div className="mt-3">
+              <Alert tone="error">{pwError}</Alert>
+            </div>
+          ) : null}
+          <Button
+            className="mt-4"
+            disabled={
+              changePassword.isPending ||
+              !pwForm.current ||
+              pwForm.next.length < 8 ||
+              pwForm.next !== pwForm.confirm
+            }
+            onClick={() => changePassword.mutate()}
+          >
+            {changePassword.isPending ? <Loader2 size={15} className="animate-spin" /> : <KeyRound size={15} />}
+            Simpan kata sandi baru
+          </Button>
         </section>
 
         <section className="card mt-5 p-6">
@@ -304,7 +415,11 @@ export default function SecurityPage() {
             <Button variant="ghost" onClick={() => setDisableOpen(false)}>Batal</Button>
             <Button
               variant="danger"
-              disabled={!disableForm.password || (user?.twoFactorEnabled && disableForm.code.length < 6) || disable.isPending}
+              disabled={
+                !disableForm.password ||
+                (user?.twoFactorEnabled && disableForm.code.replace(/[^A-Za-z0-9]/g, '').length < 6) ||
+                disable.isPending
+              }
               onClick={() => disable.mutate()}
             >
               {disable.isPending ? <Loader2 size={15} className="animate-spin" /> : null}
@@ -318,16 +433,66 @@ export default function SecurityPage() {
           <Field label="Kata sandi akun">
             <PasswordInput value={disableForm.password} onChange={(e) => setDisableForm((prev) => ({ ...prev, password: e.target.value }))} />
           </Field>
-          <Field label="Kode autentikator" hint="Kode 6 digit saat ini dari aplikasi autentikator.">
+          <Field label="Kode autentikator atau kode pemulihan" hint="Kode 6 digit dari aplikasi autentikator, atau kode pemulihan format XXXX-XXXX.">
             <Input
-              inputMode="numeric"
-              maxLength={8}
+              maxLength={12}
               value={disableForm.code}
-              onChange={(e) => setDisableForm((prev) => ({ ...prev, code: e.target.value.replace(/[^\d]/g, '') }))}
-              placeholder="123456"
+              onChange={(e) => setDisableForm((prev) => ({ ...prev, code: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') }))}
+              placeholder="123456 atau ABCD-EFGH"
               className="font-mono"
             />
           </Field>
+        </div>
+      </Modal>
+
+      <Modal
+        open={regenOpen}
+        onClose={() => setRegenOpen(false)}
+        title="Buat ulang kode pemulihan"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRegenOpen(false)}>Batal</Button>
+            <Button disabled={!regenPassword || regenerate.isPending} onClick={() => regenerate.mutate()}>
+              {regenerate.isPending ? <Loader2 size={15} className="animate-spin" /> : null}
+              Buat kode baru
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {regenError ? <Alert tone="error">{regenError}</Alert> : null}
+          <p className="text-sm text-ink-500">Kode pemulihan lama akan langsung tidak berlaku. Masukkan kata sandi akun untuk melanjutkan.</p>
+          <Field label="Kata sandi akun">
+            <PasswordInput value={regenPassword} onChange={(e) => setRegenPassword(e.target.value)} />
+          </Field>
+        </div>
+      </Modal>
+
+      <Modal
+        open={recoveryCodes.length > 0}
+        onClose={() => setRecoveryCodes([])}
+        title="Simpan kode pemulihan Anda"
+        footer={
+          <Button onClick={() => setRecoveryCodes([])}>
+            <Check size={15} /> Saya sudah menyimpan
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          <Alert tone="warn">
+            Kode ini hanya ditampilkan sekali. Simpan di tempat aman — setiap kode dapat dipakai satu kali untuk masuk bila aplikasi
+            autentikator tidak dapat diakses.
+          </Alert>
+          <div className="grid grid-cols-2 gap-2 rounded-xl border border-ink-200 bg-ink-50 p-4">
+            {recoveryCodes.map((item) => (
+              <code key={item} className="text-center font-mono text-sm font-bold tracking-wide">
+                {item}
+              </code>
+            ))}
+          </div>
+          <Button variant="ghost" className="w-full" onClick={copyRecovery}>
+            {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? 'Tersalin' : 'Salin semua kode'}
+          </Button>
         </div>
       </Modal>
     </div>

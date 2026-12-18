@@ -3,6 +3,8 @@ import { Hono } from 'hono'
 import { db } from '../db/client'
 import { orders, subscriptionOrders, webhookEvents } from '../db/schema'
 import { newId } from '../lib/ids'
+import { recordAudit } from '../services/audit'
+import { notifyTenantStaff } from '../services/notifications'
 import { getProvider, fulfillOrder } from '../services/payment'
 import { fulfillSubscriptionOrder } from '../services/subscriptions'
 
@@ -98,11 +100,31 @@ webhookRoutes.post('/:provider', async (c) => {
       }
       break
     case 'reversed':
-      // Refund / chargeback: mark for manual review rather than silently revoking.
+      // Refund / chargeback. Order pending cukup digagalkan; order yang sudah
+      // lunas ditandai `refunded` dan staf tenant diberi tahu untuk meninjau
+      // pencabutan akses (tidak dicabut otomatis agar tidak salah sasaran).
       if (order.status === 'pending') {
         await db.update(orders).set({ status: 'failed' }).where(eq(orders.id, order.id))
-      } else {
-        console.warn(`[webhook] reversal for ${order.invoiceNo} — needs manual review`)
+      } else if (order.status !== 'refunded') {
+        const previousStatus = order.status
+        await db
+          .update(orders)
+          .set({ status: 'refunded', reversedAt: new Date() })
+          .where(eq(orders.id, order.id))
+        await notifyTenantStaff(order.tenantId, {
+          type: 'payment_reversed',
+          title: 'Pembayaran dibalik (refund/chargeback)',
+          body: `Pesanan ${order.invoiceNo} senilai Rp ${order.amountIdr.toLocaleString('id-ID')} dibalik oleh provider. Tinjau di halaman Pesanan dan cabut akses peserta bila perlu.`,
+          href: null,
+        })
+        await recordAudit({
+          tenantId: order.tenantId,
+          actorId: null,
+          action: 'order.reversed',
+          entity: 'order',
+          entityId: order.id,
+          after: { invoiceNo: order.invoiceNo, amountIdr: order.amountIdr, previousStatus },
+        })
       }
       break
     case 'pending':

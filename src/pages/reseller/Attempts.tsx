@@ -51,6 +51,7 @@ export default function ResellerAttempts() {
   const queryClient = useQueryClient()
   const [flaggedOnly, setFlaggedOnly] = useState(false)
   const [examFilter, setExamFilter] = useState('')
+  const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const [scores, setScores] = useState<Record<string, number>>({})
@@ -61,13 +62,16 @@ export default function ResellerAttempts() {
   })
 
   const list = useQuery({
-    queryKey: ['reseller-attempts', slug, flaggedOnly, examFilter],
+    queryKey: ['reseller-attempts', slug, flaggedOnly, examFilter, page],
     queryFn: () => {
       const params = new URLSearchParams()
       if (flaggedOnly) params.set('flagged', '1')
       if (examFilter) params.set('examId', examFilter)
-      const qs = params.toString()
-      return api.get<{ attempts: AttemptRow[] }>(`/api/t/${slug}/admin/attempts${qs ? `?${qs}` : ''}`)
+      params.set('page', String(page))
+      params.set('limit', '50')
+      return api.get<{ attempts: AttemptRow[]; total: number; page: number; limit: number }>(
+        `/api/t/${slug}/admin/attempts?${params.toString()}`,
+      )
     },
   })
 
@@ -100,21 +104,23 @@ export default function ResellerAttempts() {
   })
 
   const rows = list.data?.attempts ?? []
+  const total = list.data?.total ?? rows.length
+  const totalPages = Math.max(1, Math.ceil(total / 50))
   const manualItems = (detail.data?.items ?? []).filter((i) => i.type === 'essay' || i.type === 'speaking')
 
   return (
-    <ResellerLayout slug={slug} title={`${t('reseller.attempts')} · ${slug}`} subtitle={`${rows.length} attempt`}>
+    <ResellerLayout slug={slug} title={`${t('reseller.attempts')} · ${slug}`} subtitle={`${total} attempt`}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <label className="inline-flex items-center gap-2 text-sm font-medium text-ink-600">
-            <input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} />
+            <input type="checkbox" checked={flaggedOnly} onChange={(e) => { setFlaggedOnly(e.target.checked); setPage(1) }} />
             {t('reseller.flagged')} saja
           </label>
           <select
             aria-label="Filter ujian"
             className="input w-auto py-1.5 text-xs"
             value={examFilter}
-            onChange={(e) => setExamFilter(e.target.value)}
+            onChange={(e) => { setExamFilter(e.target.value); setPage(1) }}
           >
             <option value="">Semua ujian</option>
             {(exams.data?.exams ?? []).map((exam) => (
@@ -186,6 +192,25 @@ export default function ResellerAttempts() {
           </table>
         </div>
       )}
+
+      {total > 50 ? (
+        <div className="mt-4 flex items-center justify-between gap-3 text-xs text-ink-500">
+          <span>
+            Menampilkan {(page - 1) * 50 + 1}–{Math.min(page * 50, total)} dari {total} attempt
+          </span>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+              Sebelumnya
+            </Button>
+            <span className="font-semibold text-ink-600">
+              {page} / {totalPages}
+            </span>
+            <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+              Berikutnya
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       <Modal open={Boolean(selected)} onClose={() => setSelected(null)} title={t('reseller.review')} wide>
         {detail.isLoading || !detail.data ? (

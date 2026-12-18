@@ -19,7 +19,10 @@ import { newId, newToken } from '../lib/ids'
 import { hashPassword, verifyPassword } from '../lib/password'
 import { SESSION_COOKIE, createSession, destroySession } from '../lib/session'
 import {
+  consumeRecoveryCode,
+  generateRecoveryCodes,
   generateTotpSecret,
+  hashRecoveryCode,
   signTwoFactorChallenge,
   totpUri,
   verifyTotp,
@@ -209,12 +212,24 @@ authRoutes.post('/login/2fa', async (c) => {
   if (!user || user.status !== 'active' || !user.twoFactorEnabled || !user.twoFactorSecret) {
     return c.json({ error: 'Verifikasi dua langkah tidak tersedia untuk akun ini' }, 400)
   }
-  if (!verifyTotp(user.twoFactorSecret, body.code)) {
-    return c.json({ error: 'Kode verifikasi tidak valid' }, 401)
+
+  if (verifyTotp(user.twoFactorSecret, body.code)) {
+    resetRateLimit('auth:login2fa', `ip:${requestIp(c)}`)
+    return finishLogin(c, user)
   }
 
-  resetRateLimit('auth:login2fa', `ip:${requestIp(c)}`)
-  return finishLogin(c, user)
+  // Kode pemulihan sekali pakai bila perangkat autentikator hilang.
+  const recovery = consumeRecoveryCode(user.twoFactorRecoveryCodes, body.code)
+  if (recovery.ok) {
+    await db
+      .update(users)
+      .set({ twoFactorRecoveryCodes: recovery.remaining })
+      .where(eq(users.id, user.id))
+    resetRateLimit('auth:login2fa', `ip:${requestIp(c)}`)
+    return finishLogin(c, user)
+  }
+
+  return c.json({ error: 'Kode verifikasi tidak valid' }, 401)
 })
 
 authRoutes.post('/logout', async (c) => {
@@ -287,8 +302,36 @@ authRoutes.post('/2fa/enable', async (c) => {
   if (row.twoFactorEnabled) return c.json({ error: 'Verifikasi dua langkah sudah aktif' }, 409)
   if (!verifyTotp(row.twoFactorSecret, body.code)) return c.json({ error: 'Kode verifikasi tidak valid' }, 400)
 
-  await db.update(users).set({ twoFactorEnabled: true }).where(eq(users.id, user.id))
-  return c.json({ ok: true })
+  const recoveryCodes = generateRecoveryCodes()
+  await db
+    .update(users)
+    .set({
+      twoFactorEnabled: true,
+      twoFactorRecoveryCodes: recoveryCodes.map(hashRecoveryCode),
+    })
+    .where(eq(users.id, user.id))
+  return c.json({ ok: true, recoveryCodes })
+})
+
+/** Buat ulang kode pemulihan (kode lama langsung tidak berlaku). */
+authRoutes.post('/2fa/recovery-codes', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'Silakan masuk terlebih dahulu' }, 401)
+  const body = z.object({ password: z.string().min(1) }).parse(await c.req.json())
+
+  const [row] = await db.select().from(users).where(eq(users.id, user.id)).limit(1)
+  if (!row) return c.json({ error: 'Akun tidak ditemukan' }, 404)
+  if (!row.twoFactorEnabled) return c.json({ error: 'Verifikasi dua langkah belum aktif' }, 400)
+  if (!(await verifyPassword(body.password, row.passwordHash))) {
+    return c.json({ error: 'Kata sandi salah' }, 401)
+  }
+
+  const recoveryCodes = generateRecoveryCodes()
+  await db
+    .update(users)
+    .set({ twoFactorRecoveryCodes: recoveryCodes.map(hashRecoveryCode) })
+    .where(eq(users.id, user.id))
+  return c.json({ recoveryCodes })
 })
 
 authRoutes.post('/2fa/disable', async (c) => {
@@ -304,12 +347,52 @@ authRoutes.post('/2fa/disable', async (c) => {
     return c.json({ error: 'Kata sandi salah' }, 401)
   }
   if (row.twoFactorEnabled && row.twoFactorSecret) {
-    if (!body.code || !verifyTotp(row.twoFactorSecret, body.code)) {
+    const totpOk = Boolean(body.code && verifyTotp(row.twoFactorSecret, body.code))
+    const recovery = totpOk || !body.code ? { ok: false, remaining: row.twoFactorRecoveryCodes ?? [] } : consumeRecoveryCode(row.twoFactorRecoveryCodes, body.code)
+    if (!totpOk && !recovery.ok) {
       return c.json({ error: 'Kode verifikasi tidak valid' }, 400)
     }
   }
 
-  await db.update(users).set({ twoFactorEnabled: false, twoFactorSecret: null }).where(eq(users.id, user.id))
+  await db
+    .update(users)
+    .set({ twoFactorEnabled: false, twoFactorSecret: null, twoFactorRecoveryCodes: null })
+    .where(eq(users.id, user.id))
+  return c.json({ ok: true })
+})
+
+/* -------------------------- ganti kata sandi ------------------------ */
+
+authRoutes.post('/password/change', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'Silakan masuk terlebih dahulu' }, 401)
+  const body = z
+    .object({
+      currentPassword: z.string().min(1),
+      newPassword: z.string().min(8).max(72),
+    })
+    .parse(await c.req.json())
+
+  const [row] = await db.select().from(users).where(eq(users.id, user.id)).limit(1)
+  if (!row) return c.json({ error: 'Akun tidak ditemukan' }, 404)
+  if (!(await verifyPassword(body.currentPassword, row.passwordHash))) {
+    return c.json({ error: 'Kata sandi saat ini salah' }, 401)
+  }
+  if (await verifyPassword(body.newPassword, row.passwordHash)) {
+    return c.json({ error: 'Kata sandi baru tidak boleh sama dengan yang lama' }, 400)
+  }
+
+  const currentHash = currentSessionHash(c)
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ passwordHash: await hashPassword(body.newPassword) }).where(eq(users.id, user.id))
+    await tx
+      .delete(sessions)
+      .where(
+        currentHash
+          ? and(eq(sessions.userId, user.id), ne(sessions.tokenHash, currentHash))
+          : eq(sessions.userId, user.id),
+      )
+  })
   return c.json({ ok: true })
 })
 
@@ -438,6 +521,8 @@ authRoutes.post('/password/reset', async (c) => {
   await db.transaction(async (tx) => {
     await tx.update(users).set({ passwordHash: await hashPassword(body.password) }).where(eq(users.id, row.userId))
     await tx.update(passwordResets).set({ usedAt: new Date() }).where(eq(passwordResets.id, row.id))
+    // Sesi lama tidak boleh tetap hidup setelah kata sandi direset.
+    await tx.delete(sessions).where(eq(sessions.userId, row.userId))
   })
   return c.json({ ok: true })
 })

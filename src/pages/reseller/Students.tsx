@@ -11,7 +11,7 @@ import {
   Upload,
   UserPlus,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -109,6 +109,8 @@ export default function ResellerStudents() {
   const { t } = useI18n()
   const queryClient = useQueryClient()
   const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<Student | null>(null)
   const [form, setForm] = useState<CrmForm>({ tags: '', note: '', source: '' })
   const [markContacted, setMarkContacted] = useState(false)
@@ -133,9 +135,23 @@ export default function ResellerStudents() {
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [importError, setImportError] = useState('')
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query.trim())
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [query])
+
   const { data, isLoading } = useQuery({
-    queryKey: ['reseller-students', slug],
-    queryFn: () => api.get<{ students: Student[] }>(`/api/t/${slug}/admin/students`),
+    queryKey: ['reseller-students', slug, debouncedQuery, page],
+    queryFn: () => {
+      const params = new URLSearchParams({ page: String(page), limit: '50' })
+      if (debouncedQuery) params.set('q', debouncedQuery)
+      return api.get<{ students: Student[]; total: number; page: number; limit: number }>(
+        `/api/t/${slug}/admin/students?${params.toString()}`,
+      )
+    },
   })
 
   const packages = useQuery({
@@ -198,6 +214,22 @@ export default function ResellerStudents() {
     onError: (err) => setAddError(err instanceof Error ? err.message : 'Gagal menambahkan peserta'),
   })
 
+  const manageEntitlement = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'extend' | 'reset' | 'revoke' }) =>
+      api.patch(`/api/t/${slug}/admin/entitlements/${id}`, { action, ...(action === 'extend' ? { days: 30 } : {}) }),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['student-entitlements', slug, accessStudent?.id] })
+      setNotice(
+        variables.action === 'extend'
+          ? `Masa berlaku paket diperpanjang 30 hari untuk ${accessStudent?.name ?? 'peserta'}.`
+          : variables.action === 'reset'
+            ? `Kuota percobaan direset untuk ${accessStudent?.name ?? 'peserta'}.`
+            : `Akses paket dicabut dari ${accessStudent?.name ?? 'peserta'}.`,
+      )
+    },
+    onError: (err) => setAccessError(err instanceof Error ? err.message : 'Gagal mengubah akses'),
+  })
+
   const grantAccess = useMutation({
     mutationFn: () =>
       api.post(`/api/t/${slug}/admin/students/${accessStudent?.id}/entitlements`, {
@@ -237,17 +269,9 @@ export default function ResellerStudents() {
     onError: (err) => setImportError(err instanceof Error ? err.message : 'Gagal mengimpor peserta'),
   })
 
-  const students = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    const rows = data?.students ?? []
-    if (!needle) return rows
-    return rows.filter(
-      (student) =>
-        student.name.toLowerCase().includes(needle) ||
-        student.email.toLowerCase().includes(needle) ||
-        student.tags.some((tag) => tag.toLowerCase().includes(needle)),
-    )
-  }, [data, query])
+  const students = useMemo(() => data?.students ?? [], [data])
+  const total = data?.total ?? students.length
+  const totalPages = Math.max(1, Math.ceil(total / 50))
 
   if (isLoading) return <Spinner label={t('common.loading')} />
 
@@ -290,7 +314,7 @@ export default function ResellerStudents() {
   const selectedPackage = packageList.find((pkg) => pkg.id === addForm.packageId)
 
   return (
-    <ResellerLayout slug={slug} title={`${t('nav.students')} · ${slug}`} subtitle={`${students.length} peserta · CRM & riwayat belanja`}>
+    <ResellerLayout slug={slug} title={`${t('nav.students')} · ${slug}`} subtitle={`${total} peserta · CRM & riwayat belanja`}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="relative w-full max-w-xs">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
@@ -303,7 +327,11 @@ export default function ResellerStudents() {
           <Button variant="soft" onClick={openImport}>
             <Upload size={15} /> Impor CSV
           </Button>
-          <a href={`/api/t/${slug}/admin/students/export`} className="btn-ghost" download>
+          <a
+            href={`/api/t/${slug}/admin/students/export${debouncedQuery ? `?q=${encodeURIComponent(debouncedQuery)}` : ''}`}
+            className="btn-ghost"
+            download
+          >
             <Download size={15} /> Ekspor CSV
           </a>
         </div>
@@ -395,6 +423,25 @@ export default function ResellerStudents() {
           </table>
         </div>
       )}
+
+      {total > 50 ? (
+        <div className="mt-4 flex items-center justify-between gap-3 text-xs text-ink-500">
+          <span>
+            Menampilkan {(page - 1) * 50 + 1}–{Math.min(page * 50, total)} dari {total} peserta
+          </span>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+              Sebelumnya
+            </Button>
+            <span className="font-semibold text-ink-600">
+              {page} / {totalPages}
+            </span>
+            <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+              Berikutnya
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Tambah peserta */}
       <Modal
@@ -506,23 +553,58 @@ export default function ResellerStudents() {
                       <th>Percobaan</th>
                       <th>Berlaku sampai</th>
                       <th>Status</th>
+                      <th>Aksi</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {entitlements.data.entitlements.map((ent) => (
-                      <tr key={ent.id}>
-                        <td className="text-xs font-semibold">{ent.packageName}</td>
-                        <td className="text-xs">
-                          {ent.attemptsUsed}/{ent.attemptsTotal}
-                        </td>
-                        <td className="text-xs text-ink-500">{dateOnly(ent.expiresAt)}</td>
-                        <td>
-                          <Badge tone={ent.status === 'active' && new Date(ent.expiresAt) > new Date() ? 'green' : 'slate'}>
-                            {ent.status === 'active' && new Date(ent.expiresAt) > new Date() ? 'Aktif' : 'Kedaluwarsa'}
-                          </Badge>
-                        </td>
-                      </tr>
-                    ))}
+                    {entitlements.data.entitlements.map((ent) => {
+                      const revoked = ent.status === 'revoked'
+                      const expired = new Date(ent.expiresAt) <= new Date()
+                      return (
+                        <tr key={ent.id}>
+                          <td className="text-xs font-semibold">{ent.packageName}</td>
+                          <td className="text-xs">
+                            {ent.attemptsUsed}/{ent.attemptsTotal}
+                          </td>
+                          <td className="text-xs text-ink-500">{dateOnly(ent.expiresAt)}</td>
+                          <td>
+                            <Badge tone={revoked ? 'red' : !expired && ent.status === 'active' ? 'green' : 'slate'}>
+                              {revoked ? 'Dicabut' : !expired && ent.status === 'active' ? 'Aktif' : 'Kedaluwarsa'}
+                            </Badge>
+                          </td>
+                          <td>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                className="text-[11px] font-semibold text-brand-600 hover:underline disabled:opacity-40"
+                                disabled={manageEntitlement.isPending || revoked}
+                                onClick={() => manageEntitlement.mutate({ id: ent.id, action: 'extend' })}
+                              >
+                                +30 hari
+                              </button>
+                              <button
+                                type="button"
+                                className="text-[11px] font-semibold text-ink-600 hover:underline disabled:opacity-40"
+                                disabled={manageEntitlement.isPending || revoked}
+                                onClick={() => manageEntitlement.mutate({ id: ent.id, action: 'reset' })}
+                              >
+                                Reset kuota
+                              </button>
+                              {!revoked ? (
+                                <button
+                                  type="button"
+                                  className="text-[11px] font-semibold text-rose-600 hover:underline disabled:opacity-40"
+                                  disabled={manageEntitlement.isPending}
+                                  onClick={() => manageEntitlement.mutate({ id: ent.id, action: 'revoke' })}
+                                >
+                                  Cabut
+                                </button>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
