@@ -331,3 +331,21 @@ Uji restore secara berkala di database terpisah (bukan produksi): `./scripts/res
 - **Rate limit & cache bersifat in-memory per proses.** Satu container `app` sudah cukup untuk skala awal. Jika menjalankan lebih dari satu instance/replika, pindahkan penyimpanan rate limit (dan worker berkala: sapuan order, retry email/webhook, pengingat) ke Redis atau jalankan worker di satu instance saja.
 - **Backup** wajib sebelum migrasi besar; migrasi berjalan otomatis saat boot dan tidak di-rollback otomatis.
 - **Email/WhatsApp**: isi `RESEND_API_KEY` dan (opsional) `WHATSAPP_GATEWAY_URL`/`WHATSAPP_GATEWAY_TOKEN` di produksi; tanpa itu pengiriman hanya masuk log dan `/api/health` melaporkan `mail: "console"` / `whatsapp: "console"`.
+
+## Web Push (VAPID)
+
+Web Push dipakai untuk pengumuman, balasan dukungan, dan pengingat jadwal ujian. Tanpa kunci VAPID, fitur dilewati diam-diam dan `/api/health` melaporkan `push: "off"`.
+
+1. Generate pasangan kunci di mesin yang sama dengan aplikasi: `bun run push:keys`.
+2. Salin hasilnya ke `.env` produksi (jangan di-commit):
+
+```ini
+VAPID_PUBLIC_KEY=...
+VAPID_PRIVATE_KEY=...
+VAPID_SUBJECT=mailto:support@toeflynk.id
+```
+
+3. Restart aplikasi, lalu cek `GET /api/health` → `"push":"configured"` dan `GET /api/push/key` mengembalikan `publicKey`.
+4. Uji dari halaman `/keamanan`: aktifkan notifikasi browser, lalu kirim notifikasi uji. Pastikan service worker `/sw.js` terdaftar dan halaman dilayani lewat HTTPS (atau `localhost`) — browser menolak Push API di origin tidak aman.
+
+Catatan: kunci produksi harus berbeda dari kunci lokal. Mengganti kunci membuat subscription lama tidak valid sampai pengguna mendaftar ulang.
