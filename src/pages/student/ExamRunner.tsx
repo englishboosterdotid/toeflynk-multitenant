@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, Flag, Maximize, Mic, Play, Send, Square, VolumeX } from 'lucide-react'
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, CloudOff, Flag, Loader2, Maximize, Mic, Play, Send, Square, VolumeX } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Alert, Button, Modal, Spinner } from '../../components/ui'
@@ -95,32 +95,86 @@ export default function ExamRunner() {
   const [playedGroups, setPlayedGroups] = useState<Record<string, boolean>>({})
   const [notice, setNotice] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  /** Status antrean jawaban lokal: saved | pending | saving | offline. */
+  const [syncState, setSyncState] = useState<'saved' | 'pending' | 'saving' | 'offline'>('saved')
 
-  const dirty = useRef(false)
-  const rev = useRef(1)
+  // Antrean offline: perubahan jawaban disimpan di localStorage per attempt dan
+  // dikirim ulang otomatis saat koneksi kembali (pola yang sama dengan Nalar CBT).
+  const pending = useRef(false)
+  const changeSeq = useRef(0)
+  const hydrated = useRef(false)
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const retryDelay = useRef(2000)
+  const saveRef = useRef<(force?: boolean) => Promise<boolean>>(async () => true)
   const submittingRef = useRef(false)
 
   const attempt = data?.attempt
+  const draftKey = attempt ? `toeflynk:attempt-draft:${attempt.id}` : ''
   const items = data?.items ?? []
   const current = items[index]
   const deadline = attempt ? new Date(attempt.deadlineAt).getTime() : 0
 
+  // Saat berpindah attempt (komponen dipakai ulang), mulai ulang status antrean.
   useEffect(() => {
-    if (data) {
-      const initial: Record<string, string[]> = {}
-      const texts: Record<string, string> = {}
-      const audios: Record<string, string> = {}
-      for (const item of data.items) {
-        if (item.response?.selected) initial[item.id] = item.response.selected
-        if (item.response?.text) texts[item.id] = item.response.text
-        if (item.response?.audioUrl) audios[item.id] = item.response.audioUrl
-      }
-      setAnswers(initial)
-      setTextAnswers(texts)
-      setAudioAnswers(audios)
-      setIntegrity(data.attempt.integrityScore)
+    hydrated.current = false
+    pending.current = false
+    changeSeq.current = 0
+    retryDelay.current = 2000
+    if (retryTimer.current) {
+      clearTimeout(retryTimer.current)
+      retryTimer.current = null
     }
-  }, [data])
+    setSyncState('saved')
+  }, [attemptId])
+
+  // Muat jawaban dari server, lalu timpa dengan draf lokal yang belum sempat
+  // terkirim (mis. koneksi putus saat menjawab) agar tidak ada jawaban hilang.
+  useEffect(() => {
+    if (!data || hydrated.current) return
+    hydrated.current = true
+    const initial: Record<string, string[]> = {}
+    const texts: Record<string, string> = {}
+    const audios: Record<string, string> = {}
+    for (const item of data.items) {
+      if (item.response?.selected) initial[item.id] = item.response.selected
+      if (item.response?.text) texts[item.id] = item.response.text
+      if (item.response?.audioUrl) audios[item.id] = item.response.audioUrl
+    }
+    if (data.attempt.status === 'in_progress' && draftKey) {
+      try {
+        const raw = localStorage.getItem(draftKey)
+        if (raw) {
+          const draft = JSON.parse(raw) as {
+            answers?: Record<string, string[]>
+            textAnswers?: Record<string, string>
+            audioAnswers?: Record<string, string>
+          }
+          Object.assign(initial, draft.answers ?? {})
+          Object.assign(texts, draft.textAnswers ?? {})
+          Object.assign(audios, draft.audioAnswers ?? {})
+          pending.current = true
+          setSyncState('pending')
+        }
+      } catch {
+        /* draf rusak — abaikan, jawaban server tetap dipakai */
+      }
+    }
+    setAnswers(initial)
+    setTextAnswers(texts)
+    setAudioAnswers(audios)
+    setIntegrity(data.attempt.integrityScore)
+  }, [data, draftKey])
+
+  // Setiap perubahan jawaban langsung ditulis ke perangkat supaya tetap aman
+  // bila tab tertutup atau koneksi putus sebelum sempat tersimpan ke server.
+  useEffect(() => {
+    if (!attempt || attempt.status !== 'in_progress' || !hydrated.current || !draftKey) return
+    try {
+      localStorage.setItem(draftKey, JSON.stringify({ answers, textAnswers, audioAnswers, savedAt: Date.now() }))
+    } catch {
+      /* penyimpanan penuh / mode privat */
+    }
+  }, [answers, textAnswers, audioAnswers, attempt, draftKey])
 
   useEffect(() => {
     if (!attempt || attempt.status !== 'in_progress') return
@@ -130,12 +184,37 @@ export default function ExamRunner() {
 
   const remaining = Math.max(0, Math.floor((deadline - now) / 1000))
 
+  const markPending = useCallback(() => {
+    pending.current = true
+    changeSeq.current += 1
+    setSyncState((state) => (state === 'saving' ? state : 'pending'))
+  }, [])
+
+  const clearDraft = useCallback(() => {
+    if (!draftKey) return
+    try {
+      localStorage.removeItem(draftKey)
+    } catch {
+      /* abaikan */
+    }
+  }, [draftKey])
+
+  /** Jadwalkan percobaan ulang dengan backoff 2s → 4s → … → 30s. */
+  const scheduleRetry = useCallback(() => {
+    if (retryTimer.current) return
+    const delay = retryDelay.current
+    retryDelay.current = Math.min(30_000, delay * 2)
+    retryTimer.current = setTimeout(() => {
+      retryTimer.current = null
+      void saveRef.current()
+    }, delay)
+  }, [])
+
   const save = useCallback(
-    async (force = false) => {
-      if (!attempt || attempt.status !== 'in_progress') return
-      if (!dirty.current && !force) return
-      dirty.current = false
-      rev.current += 1
+    async (force = false): Promise<boolean> => {
+      if (!attempt || attempt.status !== 'in_progress') return true
+      if (!pending.current && !force) return true
+      const seq = changeSeq.current
       const payload = items
         .map((item) => ({
           itemId: item.id,
@@ -145,20 +224,75 @@ export default function ExamRunner() {
         }))
         .filter((row) => row.selected.length > 0 || (row.text ?? '').length > 0 || Boolean(row.audioUrl))
 
+      if (retryTimer.current) {
+        clearTimeout(retryTimer.current)
+        retryTimer.current = null
+      }
+      setSyncState('saving')
       try {
         await api.patch(`/api/t/${slug}/student/attempts/${attempt.id}/answers`, {
           token: attempt.token,
-          rev: rev.current,
+          rev: seq + 1,
           answers: payload,
         })
-      } catch (err) {
-        if (err instanceof ApiError && err.message.includes('Waktu')) {
-          navigate(`/${slug}/app/hasil/${attempt.id}`)
+        retryDelay.current = 2000
+        if (seq === changeSeq.current) {
+          pending.current = false
+          setSyncState('saved')
+          clearDraft()
+        } else {
+          // Ada perubahan lebih baru saat permintaan berjalan — kirim lagi segera.
+          setSyncState('pending')
+          scheduleRetry()
         }
+        return true
+      } catch (err) {
+        const message = err instanceof ApiError ? err.message : ''
+        if (message.includes('Waktu') || message.includes('sudah dikumpulkan')) {
+          pending.current = false
+          clearDraft()
+          navigate(`/${slug}/app/hasil/${attempt.id}`)
+          return false
+        }
+        if (err instanceof ApiError) setNotice(message)
+        setSyncState('offline')
+        scheduleRetry()
+        return false
       }
     },
-    [answers, attempt, items, navigate, slug, textAnswers, audioAnswers],
+    [answers, attempt, clearDraft, items, navigate, scheduleRetry, slug, textAnswers, audioAnswers],
   )
+
+  useEffect(() => {
+    saveRef.current = save
+  }, [save])
+
+  // Saat koneksi kembali, kirim antrean tanpa menunggu timer backoff.
+  useEffect(() => {
+    const onOnline = () => {
+      retryDelay.current = 2000
+      if (retryTimer.current) {
+        clearTimeout(retryTimer.current)
+        retryTimer.current = null
+      }
+      void saveRef.current()
+    }
+    const onOffline = () => {
+      if (pending.current) setSyncState('offline')
+    }
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (retryTimer.current) clearTimeout(retryTimer.current)
+    }
+  }, [])
 
   /* ----------------------- rekaman jawaban speaking ---------------------- */
 
@@ -172,14 +306,14 @@ export default function ExamRunner() {
         form.append('file', blob, `jawaban-${itemId}.${ext}`)
         const res = await api.post<{ url: string }>(`/api/t/${slug}/student/uploads`, form)
         setAudioAnswers((prev) => ({ ...prev, [itemId]: res.url }))
-        dirty.current = true
+        markPending()
       } catch (err) {
         setAudioError(err instanceof ApiError ? err.message : 'Gagal mengunggah rekaman. Coba lagi.')
       } finally {
         setUploadingAudio(false)
       }
     },
-    [slug],
+    [markPending, slug],
   )
 
   const stopRecording = useCallback(() => {
@@ -242,7 +376,7 @@ export default function ExamRunner() {
 
   useEffect(() => {
     if (!started) return
-    const timer = setInterval(() => save(), 8000)
+    const timer = setInterval(() => void save(), 8000)
     return () => clearInterval(timer)
   }, [save, started])
 
@@ -336,8 +470,17 @@ export default function ExamRunner() {
       submittingRef.current = true
       setSubmitting(true)
       try {
-        await save(true)
+        // Pastikan antrean jawaban lokal sudah terkirim sebelum ujian dikumpulkan.
+        const saved = await save(true)
+        if (!saved && pending.current) {
+          submittingRef.current = false
+          setSubmitting(false)
+          setNotice(t('student.submitOffline'))
+          return
+        }
         await api.post(`/api/t/${slug}/student/attempts/${attempt.id}/submit`, { token: attempt.token })
+        pending.current = false
+        clearDraft()
         if (document.fullscreenElement) await document.exitFullscreen().catch(() => {})
         navigate(`/${slug}/app/hasil/${attempt.id}`)
       } catch (err) {
@@ -347,7 +490,7 @@ export default function ExamRunner() {
         if (auto) navigate(`/${slug}/app/hasil/${attempt.id}`)
       }
     },
-    [attempt, navigate, save, slug],
+    [attempt, clearDraft, navigate, save, slug, t],
   )
 
   useEffect(() => {
@@ -420,6 +563,7 @@ export default function ExamRunner() {
                 /* browser menolak */
               }
               setStarted(true)
+              if (pending.current) void saveRef.current()
             }}
           >
             <Maximize size={16} /> {t('student.agree')}
@@ -432,7 +576,7 @@ export default function ExamRunner() {
   const answeredCount = items.filter((i) => (answers[i.id]?.length ?? 0) > 0 || (textAnswers[i.id]?.length ?? 0) > 0).length
 
   const setAnswer = (itemId: string, key: string, multi: boolean) => {
-    dirty.current = true
+    markPending()
     setAnswers((prev) => {
       const existing = prev[itemId] ?? []
       if (!multi) return { ...prev, [itemId]: [key] }
@@ -463,6 +607,34 @@ export default function ExamRunner() {
             <div className={`rounded-xl px-3 py-1.5 text-center ${remaining < 300 ? 'bg-rose-50 text-rose-700' : 'bg-ink-100 text-ink-700'}`}>
               <p className="text-[10px] font-semibold uppercase tracking-wide opacity-70">{t('student.timeLeft')}</p>
               <p className="font-mono text-base font-bold leading-tight">{duration(remaining)}</p>
+            </div>
+            <div
+              className={`hidden items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold sm:flex ${
+                syncState === 'offline'
+                  ? 'bg-rose-50 text-rose-700'
+                  : syncState === 'saved'
+                    ? 'text-emerald-700'
+                    : 'text-amber-700'
+              }`}
+              title={t(`student.sync${syncState === 'saved' ? 'Saved' : syncState === 'pending' ? 'Pending' : syncState === 'saving' ? 'Saving' : 'Offline'}`)}
+              aria-live="polite"
+            >
+              {syncState === 'saved' ? (
+                <Check size={13} />
+              ) : syncState === 'offline' ? (
+                <CloudOff size={13} />
+              ) : (
+                <Loader2 size={13} className="animate-spin" />
+              )}
+              <span>
+                {syncState === 'saved'
+                  ? t('student.syncSaved')
+                  : syncState === 'offline'
+                    ? t('student.syncOffline')
+                    : syncState === 'saving'
+                      ? t('student.syncSaving')
+                      : t('student.syncPending')}
+              </span>
             </div>
             <div className="hidden text-center sm:block">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-400">{t('student.integrity')}</p>
@@ -613,7 +785,7 @@ export default function ExamRunner() {
                   placeholder={t('student.essayPlaceholder')}
                   value={textAnswers[current.id] ?? ''}
                   onChange={(e) => {
-                    dirty.current = true
+                    markPending()
                     setTextAnswers((prev) => ({ ...prev, [current.id]: e.target.value }))
                   }}
                 />

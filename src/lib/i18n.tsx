@@ -66,6 +66,9 @@ const id = {
     enterFullscreen: 'Masuk layar penuh', section: 'Bagian', instructions: 'Petunjuk',
     essayPlaceholder: 'Tulis jawaban Anda di sini…', words: 'kata', orderTitle: 'Pesanan saya',
     payNow: 'Bayar sekarang', paid: 'Lunas', pending: 'Menunggu pembayaran',
+    syncSaved: 'Tersimpan', syncSaving: 'Menyimpan…', syncPending: 'Belum tersimpan',
+    syncOffline: 'Offline — jawaban disimpan di perangkat', syncRetry: 'Mengirim ulang…',
+    submitOffline: 'Koneksi terputus. Jawaban masih tersimpan di perangkat — sambungkan internet lalu kumpulkan lagi.',
   },
   result: {
     title: 'Hasil ujian', totalScore: 'Skor total', band: 'Band', sections: 'Per bagian',
@@ -293,6 +296,9 @@ const en: typeof id = {
     enterFullscreen: 'Enter fullscreen', section: 'Section', instructions: 'Instructions',
     essayPlaceholder: 'Write your answer here…', words: 'words', orderTitle: 'My orders',
     payNow: 'Pay now', paid: 'Paid', pending: 'Awaiting payment',
+    syncSaved: 'Saved', syncSaving: 'Saving…', syncPending: 'Not saved yet',
+    syncOffline: 'Offline — answers stored on device', syncRetry: 'Retrying…',
+    submitOffline: 'Connection lost. Your answers are still stored on this device — reconnect and submit again.',
   },
   result: {
     title: 'Exam result', totalScore: 'Total score', band: 'Band', sections: 'By section',
