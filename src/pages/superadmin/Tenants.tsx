@@ -44,7 +44,7 @@ export default function SuperTenants() {
       setError('')
       void refresh()
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menyimpan'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.savingError')),
   })
 
   if (isLoading) return <Spinner label={t('common.loading')} />

@@ -48,23 +48,23 @@ export default function SuperAudit() {
   if (isLoading) return <Spinner label={t('common.loading')} />
 
   return (
-    <SuperLayout title={t('nav.audit')} subtitle="Jejak aktivitas platform">
+    <SuperLayout title={t('nav.audit')} subtitle={t('super.auditSubtitle')}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs font-semibold text-ink-500">
-          <ScrollText size={14} /> {rows.length} catatan
+          <ScrollText size={14} /> {rows.length} {t('super.auditCount')}
         </div>
-        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari aksi atau entitas…" className="w-full max-w-xs" />
+        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('super.auditSearch')} className="w-full max-w-xs" />
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th>Waktu</th>
-              <th>Aksi</th>
-              <th>Entitas</th>
-              <th>Pelaku</th>
-              <th>Detail</th>
+              <th>{t('super.time')}</th>
+              <th>{t('super.action')}</th>
+              <th>{t('super.entity')}</th>
+              <th>{t('super.actor')}</th>
+              <th>{t('super.detail')}</th>
             </tr>
           </thead>
           <tbody>
@@ -78,7 +78,7 @@ export default function SuperAudit() {
                   {row.entity ?? '—'}
                   {row.entityId ? <span className="ml-1 font-mono text-[10px] text-ink-400">{row.entityId.slice(0, 12)}</span> : null}
                 </td>
-                <td className="font-mono text-[10px] text-ink-400">{row.actorId?.slice(0, 12) ?? 'sistem'}</td>
+                <td className="font-mono text-[10px] text-ink-400">{row.actorId?.slice(0, 12) ?? t('super.system')}</td>
                 <td className="max-w-sm">
                   <p className="truncate font-mono text-[10px] text-ink-500">{row.afterJson ? JSON.stringify(row.afterJson) : '—'}</p>
                 </td>

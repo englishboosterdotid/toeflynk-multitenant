@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Badge, Button, Spinner } from '../../components/ui'
 import { api } from '../../lib/api'
 import { idr } from '../../lib/format'
+import { useI18n } from '../../lib/i18n'
 import { SuperLayout } from './SuperLayout'
 
 interface Plan {
@@ -27,6 +28,7 @@ interface Tenant {
 const TIERS = ['free', 'starter', 'pro', 'business']
 
 export default function SuperPlans() {
+  const { t } = useI18n()
   const queryClient = useQueryClient()
   const [tierFor, setTierFor] = useState<Record<string, string>>({})
   const [daysFor, setDaysFor] = useState<Record<string, string>>({})
@@ -57,47 +59,47 @@ export default function SuperPlans() {
   })
 
   return (
-    <SuperLayout title="Paket langganan" subtitle="Atur batas dan tier tiap tenant.">
-      <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-ink-500">Katalog paket</h2>
-      {plans.isLoading ? <Spinner label="Memuat paket…" /> : null}
+    <SuperLayout title={t('nav.plans')} subtitle={t('super.plansSubtitle')}>
+      <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-ink-500">{t('super.planCatalog')}</h2>
+      {plans.isLoading ? <Spinner label={t('super.loadingPlans')} /> : null}
       {plans.data ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {plans.data.plans.map((plan) => (
             <div key={plan.id} className="card flex flex-col p-5">
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-extrabold text-ink-900">{plan.name}</h3>
-                <Badge tone={plan.isActive ? 'green' : 'slate'}>{plan.isActive ? 'Aktif' : 'Nonaktif'}</Badge>
+                <Badge tone={plan.isActive ? 'green' : 'slate'}>{plan.isActive ? t('common.active') : t('common.inactive')}</Badge>
               </div>
-              <p className="mt-2 text-xl font-bold">{idr(plan.priceIdr)}<span className="text-xs font-normal text-ink-400"> / {plan.periodDays} hari</span></p>
+              <p className="mt-2 text-xl font-bold">{idr(plan.priceIdr)}<span className="text-xs font-normal text-ink-400"> {t('super.perPeriod', { days: plan.periodDays })}</span></p>
               <ul className="mt-3 flex-1 space-y-1 text-[11px] text-ink-600">
                 {plan.featuresJson.map((feature) => <li key={feature}>• {feature}</li>)}
               </ul>
-              <p className="mt-3 text-[11px] text-ink-400">{plan.activeTenants} tenant aktif</p>
+              <p className="mt-3 text-[11px] text-ink-400">{t('super.activeTenants', { n: plan.activeTenants })}</p>
               <Button
                 variant="soft"
                 className="mt-3 text-xs"
                 disabled={togglePlan.isPending}
                 onClick={() => togglePlan.mutate(plan)}
               >
-                {plan.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                {plan.isActive ? t('super.deactivate') : t('super.activate')}
               </Button>
             </div>
           ))}
         </div>
       ) : null}
 
-      <h2 className="mb-3 mt-8 text-sm font-bold uppercase tracking-wide text-ink-500">Langganan tenant</h2>
-      {tenants.isLoading ? <Spinner label="Memuat tenant…" /> : null}
+      <h2 className="mb-3 mt-8 text-sm font-bold uppercase tracking-wide text-ink-500">{t('super.tenantSubscriptions')}</h2>
+      {tenants.isLoading ? <Spinner label={t('super.loadingTenants')} /> : null}
       {tenants.data ? (
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th>Tenant</th>
+                <th>{t('super.tenant')}</th>
                 <th>Slug</th>
-                <th>Tier saat ini</th>
-                <th>Ganti ke</th>
-                <th>Durasi</th>
+                <th>{t('super.currentTier')}</th>
+                <th>{t('super.changeTo')}</th>
+                <th>{t('super.duration')}</th>
                 <th />
               </tr>
             </thead>
@@ -122,9 +124,9 @@ export default function SuperPlans() {
                       value={daysFor[tenant.id] ?? '30'}
                       onChange={(event) => setDaysFor((prev) => ({ ...prev, [tenant.id]: event.target.value }))}
                     >
-                      <option value="30">30 hari</option>
-                      <option value="90">90 hari</option>
-                      <option value="365">1 tahun</option>
+                      <option value="30">{t('super.days30')}</option>
+                      <option value="90">{t('super.days90')}</option>
+                      <option value="365">{t('super.oneYear')}</option>
                     </select>
                   </td>
                   <td>
@@ -134,7 +136,7 @@ export default function SuperPlans() {
                       disabled={assign.isPending}
                       onClick={() => assign.mutate(tenant)}
                     >
-                      Terapkan
+                      {t('super.apply')}
                     </Button>
                   </td>
                 </tr>

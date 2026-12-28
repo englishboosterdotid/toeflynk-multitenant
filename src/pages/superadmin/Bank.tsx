@@ -154,7 +154,7 @@ export default function SuperBank() {
       setEditing(null)
       setError('')
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menyimpan soal'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.saveQuestionError')),
   })
 
   const remove = useMutation({
@@ -170,7 +170,7 @@ export default function SuperBank() {
       setGroupForm({ familyId: '', title: '', body: '', audioUrl: '' })
       setError('')
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menyimpan grup'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.saveGroupError')),
   })
 
   const removeGroup = useMutation({
@@ -185,7 +185,7 @@ export default function SuperBank() {
       setImportResult(result)
       if (result.ok && !result.dryRun) refresh()
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal mengimpor CSV'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.importCsvError')),
   })
 
   const readFile = async (file: File) => {
@@ -207,7 +207,7 @@ export default function SuperBank() {
       setRestoreResult(result)
       if (result.ok && !result.dryRun) refresh()
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal memulihkan CSV'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.restoreCsvError')),
   })
 
   const openCreate = () => {
@@ -237,7 +237,7 @@ export default function SuperBank() {
   const modalOpen = creating || Boolean(editing)
 
   return (
-    <SuperLayout title={t('nav.bank')} subtitle="Bank soal per tipe part — dipakai pengacakan attempt">
+    <SuperLayout title={t('nav.bank')} subtitle={t('super.bankSubtitle')}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <Tabs
@@ -249,7 +249,7 @@ export default function SuperBank() {
             onChange={setTab}
           />
           <Select value={familyId} onChange={(e) => setFamilyId(e.target.value)} className="w-64 py-1.5 text-xs">
-            <option value="">Semua tipe part</option>
+            <option value="">{t('super.allPartTypes')}</option>
             {(families.data?.families ?? []).map((family) => (
               <option key={family.id} value={family.id}>
                 [{family.examType}] {family.name}
@@ -264,13 +264,13 @@ export default function SuperBank() {
             className="btn-ghost"
             download
           >
-            <Download size={15} /> Ekspor
+            <Download size={15} /> {t('super.export')}
           </a>
           <Button variant="ghost" onClick={() => setRestoreOpen(true)}>
-            <RotateCcw size={15} /> Pulihkan
+            <RotateCcw size={15} /> {t('super.restore')}
           </Button>
           <Button variant="ghost" onClick={() => setImportOpen(true)}>
-            <Upload size={15} /> Impor CSV
+            <Upload size={15} /> {t('super.importCsv')}
           </Button>
           <Button onClick={tab === 'questions' ? openCreate : () => setGroupOpen(true)}>
             <Plus size={15} /> {tab === 'questions' ? t('super.addQuestion') : t('super.group')}
@@ -286,8 +286,8 @@ export default function SuperBank() {
         ) : rows.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-ink-200 px-6 py-14 text-center">
             <FileText className="mx-auto text-ink-300" size={28} />
-            <p className="mt-2 text-sm font-semibold text-ink-700">Belum ada soal</p>
-            <p className="mt-1 text-xs text-ink-500">Tambahkan soal agar template bisa diaktifkan.</p>
+            <p className="mt-2 text-sm font-semibold text-ink-700">{t('super.noQuestions')}</p>
+            <p className="mt-1 text-xs text-ink-500">{t('super.noQuestionsHint')}</p>
             <Button className="mt-4" onClick={openCreate}>
               <Plus size={15} /> {t('super.addQuestion')}
             </Button>
@@ -315,7 +315,7 @@ export default function SuperBank() {
                         <div className="mt-1 flex items-center gap-1.5">
                           {question.audioUrl ? <Headphones size={11} className="text-ink-400" /> : null}
                           {question.imageUrl ? <ImageIcon size={11} className="text-ink-400" /> : null}
-                          {question.groupId ? <Badge tone="purple">grup</Badge> : null}
+                          {question.groupId ? <Badge tone="purple">{t('super.groupBadge')}</Badge> : null}
                           <span className="text-[10px] uppercase text-ink-400">{question.type}</span>
                         </div>
                       </td>
@@ -351,15 +351,15 @@ export default function SuperBank() {
         <Spinner label={t('common.loading')} />
       ) : (groups.data?.groups.length ?? 0) === 0 ? (
         <div className="rounded-2xl border border-dashed border-ink-200 px-6 py-14 text-center">
-          <p className="text-sm font-semibold text-ink-700">Belum ada grup / passage</p>
-          <p className="mt-1 text-xs text-ink-500">Grup dipakai untuk soal reading passage, conversation, dan talk.</p>
+          <p className="text-sm font-semibold text-ink-700">{t('super.noGroups')}</p>
+          <p className="mt-1 text-xs text-ink-500">{t('super.noGroupsHint')}</p>
         </div>
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {(groups.data?.groups ?? []).map((group) => (
             <div key={group.id} className="card p-4">
               <div className="flex items-start justify-between gap-2">
-                <p className="text-sm font-bold text-ink-900">{group.title ?? 'Tanpa judul'}</p>
+                <p className="text-sm font-bold text-ink-900">{group.title ?? t('super.untitled')}</p>
                 <button
                   onClick={() => removeGroup.mutate(group.id)}
                   className="rounded-md p-1 text-ink-400 hover:bg-rose-50 hover:text-rose-600"
@@ -405,7 +405,7 @@ export default function SuperBank() {
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t('super.family')}>
               <Select value={form.familyId} onChange={(e) => setForm((prev) => ({ ...prev, familyId: e.target.value }))}>
-                <option value="">— pilih tipe —</option>
+                <option value="">{t('super.choosePartType')}</option>
                 {(families.data?.families ?? []).map((family) => (
                   <option key={family.id} value={family.id}>
                     [{family.examType}] {family.name}
@@ -413,9 +413,9 @@ export default function SuperBank() {
                 ))}
               </Select>
             </Field>
-            <Field label={t('super.group')} hint="Wajib untuk soal passage/conversation.">
+            <Field label={t('super.group')} hint={t('super.groupHint')}>
               <Select value={form.groupId} onChange={(e) => setForm((prev) => ({ ...prev, groupId: e.target.value }))}>
-                <option value="">— tanpa grup —</option>
+                <option value="">{t('super.noGroup')}</option>
                 {(groups.data?.groups ?? [])
                   .filter((group) => !form.familyId || group.familyId === form.familyId)
                   .map((group) => (
@@ -432,12 +432,12 @@ export default function SuperBank() {
           </Field>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Tipe soal">
+            <Field label={t('super.questionType')}>
               <Select value={form.type} onChange={(e) => setForm((prev) => ({ ...prev, type: e.target.value as any }))}>
-                <option value="mc">Pilihan ganda</option>
-                <option value="multi">Multi jawaban</option>
-                <option value="essay">Esai (manual)</option>
-                <option value="speaking">Speaking (manual)</option>
+                <option value="mc">{t('super.typeMc')}</option>
+                <option value="multi">{t('super.typeMulti')}</option>
+                <option value="essay">{t('super.typeEssay')}</option>
+                <option value="speaking">{t('super.typeSpeaking')}</option>
               </Select>
             </Field>
             <Field label={t('super.difficulty')}>
@@ -482,20 +482,20 @@ export default function SuperBank() {
                         options: prev.options.map((row, i) => (i === index ? { ...row, text: e.target.value } : row)),
                       }))
                     }
-                    placeholder={`Pilihan ${option.key}`}
+                    placeholder={t('super.optionPlaceholder', { key: option.key })}
                   />
                 </div>
               ))}
             </div>
           ) : (
-            <Alert tone="info">Soal esai/speaking dinilai manual oleh reseller melalui menu Attempt.</Alert>
+            <Alert tone="info">{t('super.essayNote')}</Alert>
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Audio URL">
+            <Field label={t('super.audioUrl')}>
               <Input value={form.audioUrl} onChange={(e) => setForm((prev) => ({ ...prev, audioUrl: e.target.value }))} />
             </Field>
-            <Field label="Gambar URL">
+            <Field label={t('super.imageUrl')}>
               <Input value={form.imageUrl} onChange={(e) => setForm((prev) => ({ ...prev, imageUrl: e.target.value }))} />
             </Field>
           </div>
@@ -539,17 +539,17 @@ export default function SuperBank() {
               ))}
             </Select>
           </Field>
-          <Field label="Judul">
+          <Field label={t('super.groupTitle')}>
             <Input value={groupForm.title} onChange={(e) => setGroupForm((prev) => ({ ...prev, title: e.target.value }))} />
           </Field>
-          <Field label="Isi passage / transkrip">
+          <Field label={t('super.groupBody')}>
             <Textarea
               value={groupForm.body}
               onChange={(e) => setGroupForm((prev) => ({ ...prev, body: e.target.value }))}
               className="min-h-32"
             />
           </Field>
-          <Field label="Audio URL">
+          <Field label={t('super.audioUrl')}>
             <Input value={groupForm.audioUrl} onChange={(e) => setGroupForm((prev) => ({ ...prev, audioUrl: e.target.value }))} />
           </Field>
           {error ? <Alert tone="error">{error}</Alert> : null}
@@ -562,7 +562,7 @@ export default function SuperBank() {
           setImportOpen(false)
           setImportResult(null)
         }}
-        title="Impor bank soal dari CSV"
+        title={t('super.importTitle')}
         wide
         footer={
           <>
@@ -574,21 +574,21 @@ export default function SuperBank() {
               onClick={() => runImport.mutate(true)}
               disabled={runImport.isPending || importCsv.trim().length === 0}
             >
-              {runImport.isPending ? 'Memeriksa…' : 'Validasi dulu'}
+              {runImport.isPending ? t('super.validating') : t('super.validateFirst')}
             </Button>
             <Button
               onClick={() => runImport.mutate(false)}
               disabled={runImport.isPending || importCsv.trim().length === 0 || (importResult ? !importResult.ok : false)}
             >
-              <Upload size={14} /> Impor {importResult?.ok && !importResult.dryRun ? 'lagi' : ''}
+              <Upload size={14} /> {t('super.importCsv')} {importResult?.ok && !importResult.dryRun ? t('super.importAgain') : ''}
             </Button>
           </>
         }
       >
         <div className="space-y-4">
           <Alert tone="info">
-            Satu baris = satu soal. Kolom wajib: <b>family</b>, <b>stem</b>, <b>correct</b>. Opsi diisi{' '}
-            <b>option_a</b>…<b>option_h</b>. Baris dengan <b>group</b> yang sama otomatis berbagi satu passage/audio.
+            {t('super.importHint1')} <b>family</b>, <b>stem</b>, <b>correct</b>. {t('super.importHint2')}{' '}
+            <b>option_a</b>…<b>option_h</b>. {t('super.importHint3')} <b>group</b> {t('super.importHint4')}
           </Alert>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -603,19 +603,19 @@ export default function SuperBank() {
               }}
             />
             <Button variant="ghost" onClick={() => fileInput.current?.click()}>
-              <FileText size={14} /> Pilih file CSV
+              <FileText size={14} /> {t('super.chooseCsv')}
             </Button>
             <a
               href={`/api/admin/bank/import/template${familyId ? `?family=${encodeURIComponent(familyMap.get(familyId)?.code ?? '')}` : ''}`}
               className="btn-ghost"
               download
             >
-              <Download size={14} /> Unduh template
+              <Download size={14} /> {t('super.downloadTemplate')}
             </a>
             {importFileName ? <span className="text-xs text-ink-500">{importFileName}</span> : null}
           </div>
 
-          <Field label="Isi CSV" hint="Bisa juga tempel langsung dari spreadsheet.">
+          <Field label={t('super.csvContent')} hint={t('super.csvPasteHint')}>
             <Textarea
               value={importCsv}
               onChange={(e) => {
@@ -638,23 +638,23 @@ export default function SuperBank() {
                 <p className="text-xs font-bold text-ink-800">
                   {importResult.ok
                     ? importResult.dryRun
-                      ? 'Validasi lolos — siap diimpor'
-                      : 'Impor selesai'
-                    : `Ditemukan ${importResult.issues.length} masalah — belum ada yang ditulis`}
+                      ? t('super.importOk')
+                      : t('super.importDone')
+                    : t('super.importIssues', { n: importResult.issues.length })}
                 </p>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-ink-600 sm:grid-cols-4">
-                <div><span className="font-bold text-ink-900">{importResult.questionsCreated}</span> soal</div>
-                <div><span className="font-bold text-ink-900">{importResult.groupsCreated}</span> grup</div>
-                <div><span className="font-bold text-ink-900">{importResult.families}</span> family</div>
-                <div><span className="font-bold text-ink-900">{importResult.skipped}</span> dilewati</div>
+                <div><span className="font-bold text-ink-900">{importResult.questionsCreated}</span> {t('super.questionsCount')}</div>
+                <div><span className="font-bold text-ink-900">{importResult.groupsCreated}</span> {t('super.groupsCount')}</div>
+                <div><span className="font-bold text-ink-900">{importResult.families}</span> {t('super.familiesCount')}</div>
+                <div><span className="font-bold text-ink-900">{importResult.skipped}</span> {t('super.skippedCount')}</div>
               </div>
 
               {importResult.issues.length > 0 ? (
                 <ul className="mt-2 max-h-48 space-y-1 overflow-auto">
                   {importResult.issues.map((issue, index) => (
                     <li key={index} className="text-[11px] text-rose-700">
-                      Baris {issue.line}
+                      {t('super.row')} {issue.line}
                       {issue.family ? ` (${issue.family})` : ''}: {issue.message}
                     </li>
                   ))}
@@ -674,7 +674,7 @@ export default function SuperBank() {
           setRestoreOpen(false)
           setRestoreResult(null)
         }}
-        title="Pulihkan bank soal dari backup"
+        title={t('super.restoreTitle')}
         wide
         footer={
           <>
@@ -686,21 +686,20 @@ export default function SuperBank() {
               onClick={() => runRestore.mutate(true)}
               disabled={runRestore.isPending || restoreCsv.trim().length === 0}
             >
-              {runRestore.isPending ? 'Memeriksa…' : 'Validasi dulu'}
+              {runRestore.isPending ? t('super.validating') : t('super.validateFirst')}
             </Button>
             <Button
               onClick={() => runRestore.mutate(false)}
               disabled={runRestore.isPending || restoreCsv.trim().length === 0 || (restoreResult ? !restoreResult.ok : false)}
             >
-              <RotateCcw size={14} /> Pulihkan
+              <RotateCcw size={14} /> {t('super.restore')}
             </Button>
           </>
         }
       >
         <div className="space-y-4">
           <Alert tone="info">
-            Backup menyimpan <b>id soal dan id grup</b> supaya riwayat attempt tetap terbaca. Pemulihan hanya menimpa
-            baris yang ada di file; soal yang tidak ikut disalin tidak akan dihapus.
+            {t('super.restoreHint1')} <b>id soal dan id grup</b> {t('super.restoreHint2')}
           </Alert>
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -714,11 +713,11 @@ export default function SuperBank() {
               }}
             />
             <Button variant="ghost" onClick={() => restoreInput.current?.click()}>
-              <FileText size={14} /> Pilih file backup
+              <FileText size={14} /> {t('super.chooseBackup')}
             </Button>
             {restoreFileName ? <span className="text-xs text-ink-500">{restoreFileName}</span> : null}
           </div>
-          <Field label="Isi backup CSV" hint="Hasil dari tombol Ekspor.">
+          <Field label={t('super.backupContent')} hint={t('super.backupHint')}>
             <Textarea
               value={restoreCsv}
               onChange={(e) => {
@@ -740,21 +739,21 @@ export default function SuperBank() {
                 <p className="text-xs font-bold text-ink-800">
                   {restoreResult.ok
                     ? restoreResult.dryRun
-                      ? 'Validasi lolos — siap dipulihkan'
-                      : 'Pemulihan selesai'
-                    : `Ditemukan ${restoreResult.issues.length} masalah — belum ada yang ditulis`}
+                      ? t('super.restoreOk')
+                      : t('super.restoreDone')
+                    : t('super.importIssues', { n: restoreResult.issues.length })}
                 </p>
               </div>
               <div className="mt-2 grid grid-cols-3 gap-2 text-[11px] text-ink-600">
-                <div><span className="font-bold text-ink-900">{restoreResult.questions}</span> soal</div>
-                <div><span className="font-bold text-ink-900">{restoreResult.groups}</span> grup</div>
-                <div><span className="font-bold text-ink-900">{restoreResult.skipped}</span> dilewati</div>
+                <div><span className="font-bold text-ink-900">{restoreResult.questions}</span> {t('super.questionsCount')}</div>
+                <div><span className="font-bold text-ink-900">{restoreResult.groups}</span> {t('super.groupsCount')}</div>
+                <div><span className="font-bold text-ink-900">{restoreResult.skipped}</span> {t('super.skippedCount')}</div>
               </div>
               {restoreResult.issues.length ? (
                 <ul className="mt-2 max-h-40 space-y-1 overflow-auto">
                   {restoreResult.issues.map((issue, index) => (
                     <li key={index} className="text-[11px] text-rose-700">
-                      Baris {issue.line}: {issue.message}
+                      {t('super.row')} {issue.line}: {issue.message}
                     </li>
                   ))}
                 </ul>

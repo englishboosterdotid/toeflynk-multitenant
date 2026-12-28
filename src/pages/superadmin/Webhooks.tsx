@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Badge, Button, EmptyState, Spinner, Stat } from '../../components/ui'
 import { api } from '../../lib/api'
 import { dateTime, idr } from '../../lib/format'
+import { useI18n } from '../../lib/i18n'
 import { SuperLayout } from './SuperLayout'
 
 interface WebhookRow {
@@ -24,17 +25,8 @@ interface Response {
   summary: { total24h: number; processed: number; ignored: number; unprocessed: number }
 }
 
-function resultBadge(result: string | null) {
-  if (!result) return <Badge tone="slate">Belum diproses</Badge>
-  if (result.startsWith('ignored')) return <Badge tone="amber">{result.replace('ignored:', 'Diabaikan: ')}</Badge>
-  if (result === 'paid') return <Badge tone="green">Lunas</Badge>
-  if (result === 'pending') return <Badge tone="blue">Menunggu</Badge>
-  if (result === 'failed') return <Badge tone="red">Gagal</Badge>
-  if (result === 'reversed') return <Badge tone="purple">Dibalik</Badge>
-  return <Badge tone="slate">{result}</Badge>
-}
-
 export default function SuperWebhooks() {
+  const { t } = useI18n()
   const [filter, setFilter] = useState('all')
 
   const query = useQuery({
@@ -46,19 +38,29 @@ export default function SuperWebhooks() {
   const summary = query.data?.summary
   const rows = query.data?.events ?? []
 
+  const resultBadge = (result: string | null) => {
+    if (!result) return <Badge tone="slate">{t('super.whUnprocessed')}</Badge>
+    if (result.startsWith('ignored')) return <Badge tone="amber">{t('super.whIgnoredPrefix')}{result.replace('ignored:', '')}</Badge>
+    if (result === 'paid') return <Badge tone="green">{t('super.whPaid')}</Badge>
+    if (result === 'pending') return <Badge tone="blue">{t('super.whPending')}</Badge>
+    if (result === 'failed') return <Badge tone="red">{t('super.whFailed')}</Badge>
+    if (result === 'reversed') return <Badge tone="purple">{t('super.whReversed')}</Badge>
+    return <Badge tone="slate">{result}</Badge>
+  }
+
   return (
-    <SuperLayout title="Webhook pembayaran" subtitle="Notifikasi Midtrans/Xendit yang masuk dan hasil pemrosesannya">
+    <SuperLayout title={t('nav.webhooks')} subtitle={t('super.webhooksSubtitle')}>
       <div className="mb-5 grid gap-4 sm:grid-cols-4">
-        <Stat label="24 jam terakhir" value={summary?.total24h ?? 0} />
-        <Stat label="Diproses" value={summary?.processed ?? 0} />
-        <Stat label="Diabaikan" value={summary?.ignored ?? 0} />
-        <Stat label="Belum diproses" value={summary?.unprocessed ?? 0} />
+        <Stat label={t('super.last24h')} value={summary?.total24h ?? 0} />
+        <Stat label={t('super.processed')} value={summary?.processed ?? 0} />
+        <Stat label={t('super.ignored')} value={summary?.ignored ?? 0} />
+        <Stat label={t('super.unprocessed')} value={summary?.unprocessed ?? 0} />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="webhook-filter" className="text-xs font-semibold text-ink-600">
-            Tampilkan
+            {t('super.show')}
           </label>
           <select
             id="webhook-filter"
@@ -66,36 +68,36 @@ export default function SuperWebhooks() {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           >
-            <option value="all">Semua</option>
-            <option value="paid">Lunas</option>
-            <option value="pending">Menunggu</option>
-            <option value="failed">Gagal</option>
-            <option value="reversed">Dibalik (refund/chargeback)</option>
-            <option value="ignored">Diabaikan</option>
-            <option value="unprocessed">Belum diproses</option>
+            <option value="all">{t('super.whAll')}</option>
+            <option value="paid">{t('super.whPaid')}</option>
+            <option value="pending">{t('super.whPending')}</option>
+            <option value="failed">{t('super.whFailed')}</option>
+            <option value="reversed">{t('super.reversedLabel')}</option>
+            <option value="ignored">{t('super.whIgnored')}</option>
+            <option value="unprocessed">{t('super.whUnprocessed')}</option>
           </select>
         </div>
         <Button variant="ghost" className="px-3 py-1.5 text-xs" disabled={query.isFetching} onClick={() => query.refetch()}>
-          <RefreshCw size={14} className={query.isFetching ? 'animate-spin' : ''} /> Muat ulang
+          <RefreshCw size={14} className={query.isFetching ? 'animate-spin' : ''} /> {t('super.reload')}
         </Button>
       </div>
 
       {query.isLoading ? (
-        <Spinner label="Memuat webhook…" />
+        <Spinner label={t('super.loadingWebhooks')} />
       ) : rows.length === 0 ? (
-        <EmptyState title="Belum ada notifikasi webhook" description="Notifikasi pembayaran dari provider akan muncul di sini." />
+        <EmptyState title={t('super.noWebhooks')} description={t('super.noWebhooksHint')} />
       ) : (
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th>Waktu</th>
-                <th>Provider</th>
-                <th>Order / Invoice</th>
-                <th>Status transaksi</th>
-                <th>Nominal</th>
-                <th>Hasil</th>
-                <th>Diproses</th>
+                <th>{t('super.time')}</th>
+                <th>{t('super.provider')}</th>
+                <th>{t('super.orderInvoice')}</th>
+                <th>{t('super.txStatus')}</th>
+                <th>{t('super.amount')}</th>
+                <th>{t('super.result')}</th>
+                <th>{t('super.processedAt')}</th>
               </tr>
             </thead>
             <tbody>
@@ -122,8 +124,7 @@ export default function SuperWebhooks() {
         </div>
       )}
       <p className="mt-3 text-[11px] text-ink-400">
-        &ldquo;Diabaikan&rdquo; berarti notifikasi bertanda tangan valid tetapi tidak diproses (order tidak ditemukan atau nominal tidak cocok).
-        Detail lengkap payload tersimpan di tabel <code>webhook_events</code>.
+        {t('super.webhooksNote')} <code>webhook_events</code>.
       </p>
     </SuperLayout>
   )

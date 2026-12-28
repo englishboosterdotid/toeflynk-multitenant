@@ -52,7 +52,10 @@ export default function SuperOrders() {
     .reduce((sum, row) => sum + row.commissionIdr, 0)
 
   return (
-    <SuperLayout title={t('nav.orders')} subtitle={`${all.length} transaksi · GMV ${idr(gmv)} · komisi ${idr(commission)}`}>
+    <SuperLayout
+      title={t('nav.orders')}
+      subtitle={t('super.ordersSubtitle', { count: all.length, gmv: idr(gmv), commission: idr(commission) })}
+    >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Tabs
           tabs={[
@@ -65,7 +68,7 @@ export default function SuperOrders() {
           value={filter}
           onChange={setFilter}
         />
-        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari reseller / siswa / paket…" className="w-full max-w-xs" />
+        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('super.ordersSearch')} className="w-full max-w-xs" />
       </div>
 
       <div className="table-wrap">
@@ -73,10 +76,10 @@ export default function SuperOrders() {
           <thead>
             <tr>
               <th>Reseller</th>
-              <th>Siswa</th>
-              <th>Paket</th>
+              <th>{t('super.students')}</th>
+              <th>{t('super.package')}</th>
               <th>{t('common.total')}</th>
-              <th>Komisi</th>
+              <th>{t('super.commissionCol')}</th>
               <th>{t('common.status')}</th>
               <th>{t('common.date')}</th>
             </tr>

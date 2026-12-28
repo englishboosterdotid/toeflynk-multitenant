@@ -46,13 +46,13 @@ export default function SuperTemplates() {
       setError('')
       void refresh()
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal membuat template'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.createTemplateError')),
   })
 
   const clone = useMutation({
     mutationFn: (id: string) => api.post(`/api/admin/templates/${id}/clone`, {}),
     onSuccess: () => void refresh(),
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menduplikasi'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.cloneError')),
   })
 
   if (isLoading) return <Spinner label={t('common.loading')} />
@@ -64,13 +64,13 @@ export default function SuperTemplates() {
   }))
 
   return (
-    <SuperLayout title={t('nav.templates')} subtitle="Blueprint format ujian — bagian, tipe soal, dan kuota acak">
+    <SuperLayout title={t('nav.templates')} subtitle={t('super.templatesSubtitle')}>
       <div className="mb-4 flex items-center justify-between gap-3">
         <p className="text-xs font-semibold text-ink-500">
-          {templates.length} template · {templates.filter((row) => row.status === 'active').length} aktif
+          {t('super.templatesCount', { count: templates.length, active: templates.filter((row) => row.status === 'active').length })}
         </p>
         <Button onClick={() => setCreating(true)}>
-          <Plus size={15} /> Template baru
+          <Plus size={15} /> {t('super.newTemplate')}
         </Button>
       </div>
 
@@ -81,12 +81,12 @@ export default function SuperTemplates() {
           <div key={group.examType}>
             <div className="mb-2 flex items-center gap-2">
               <h2 className="text-sm font-bold text-ink-800">{examLabel[group.examType]}</h2>
-              <span className="text-xs text-ink-400">{group.rows.length} versi</span>
+              <span className="text-xs text-ink-400">{t('super.versions', { n: group.rows.length })}</span>
             </div>
 
             {group.rows.length === 0 ? (
               <p className="rounded-xl border border-dashed border-ink-200 px-4 py-6 text-center text-xs text-ink-400">
-                Belum ada template untuk ujian ini.
+                {t('super.noTemplates')}
               </p>
             ) : (
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -96,15 +96,15 @@ export default function SuperTemplates() {
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold text-ink-900">{template.name}</p>
                         <p className="mt-0.5 text-[11px] text-ink-400">
-                          v{template.version} · {template.sectionCount} bagian · {template.partCount} part
+                          {t('super.templateMeta', { v: template.version, sections: template.sectionCount, parts: template.partCount })}
                         </p>
                       </div>
                       <StatusBadge status={template.status} label={t(`status.${template.status}`)} />
                     </div>
 
                     <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                      {template.status === 'active' ? <Badge tone="green">Live</Badge> : null}
-                      {template.publishedAt ? <Badge tone="slate">Terbit</Badge> : null}
+                      {template.status === 'active' ? <Badge tone="green">{t('super.live')}</Badge> : null}
+                      {template.publishedAt ? <Badge tone="slate">{t('super.published')}</Badge> : null}
                     </div>
 
                     <div className="mt-3 flex items-center gap-2">
@@ -132,7 +132,7 @@ export default function SuperTemplates() {
       <Modal
         open={creating}
         onClose={() => setCreating(false)}
-        title="Template ujian baru"
+        title={t('super.newTemplateTitle')}
         footer={
           <>
             <Button variant="ghost" onClick={() => setCreating(false)}>
@@ -152,12 +152,12 @@ export default function SuperTemplates() {
               <option value="ielts_academic">IELTS Academic</option>
             </Select>
           </Field>
-          <Field label={t('common.name')} hint="Contoh: TOEFL ITP — Format Lengkap">
+          <Field label={t('common.name')} hint={t('super.templateNameHint')}>
             <Input value={form.name} onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))} />
           </Field>
           <div className="flex items-start gap-2 rounded-xl bg-ink-50 px-3 py-2.5 text-xs text-ink-500">
             <Layers size={14} className="mt-0.5 shrink-0" />
-            <span>Template baru dibuat sebagai draf. Tambahkan bagian dan part, lalu aktifkan setelah bank soal mencukupi.</span>
+            <span>{t('super.newTemplateNote')}</span>
           </div>
           {error ? <Alert tone="error">{error}</Alert> : null}
         </div>

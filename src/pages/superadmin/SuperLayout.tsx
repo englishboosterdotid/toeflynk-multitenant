@@ -33,9 +33,9 @@ export function SuperLayout({
     { to: '/admin/skoring', label: t('nav.scoring'), icon: <Target size={17} /> },
     { to: '/admin/pesanan', label: t('nav.orders'), icon: <CreditCard size={17} /> },
     { to: '/admin/payout', label: t('nav.payouts'), icon: <Wallet size={17} /> },
-    { to: '/admin/monitoring', label: 'Monitoring ujian', icon: <Radio size={17} /> },
-    { to: '/admin/webhook', label: 'Webhook pembayaran', icon: <Webhook size={17} /> },
-    { to: '/admin/langganan', label: 'Paket langganan', icon: <Sparkles size={17} /> },
+    { to: '/admin/monitoring', label: t('nav.monitoring'), icon: <Radio size={17} /> },
+    { to: '/admin/webhook', label: t('nav.webhooks'), icon: <Webhook size={17} /> },
+    { to: '/admin/langganan', label: t('nav.plans'), icon: <Sparkles size={17} /> },
     { to: '/admin/audit', label: t('nav.audit'), icon: <ScrollText size={17} /> },
   ]
 

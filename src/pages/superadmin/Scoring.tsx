@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Save, Target } from 'lucide-react'
 import { useState } from 'react'
-import { Badge, Button, Field, Input, Select, Spinner } from '../../components/ui'
+import { Badge, Button, Input, Select, Spinner } from '../../components/ui'
 import { api } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 import { SuperLayout } from './SuperLayout'
@@ -52,7 +52,7 @@ export default function SuperScoring() {
   const profiles = data?.profiles ?? []
 
   return (
-    <SuperLayout title={t('nav.scoring')} subtitle="Konversi jawaban benar menjadi skor resmi">
+    <SuperLayout title={t('nav.scoring')} subtitle={t('super.scoringSubtitle')}>
       <div className="space-y-5">
         {profiles.map((profile) => (
           <div key={profile.id} className="card p-0">
@@ -64,23 +64,23 @@ export default function SuperScoring() {
                   <Badge tone={profile.isActive ? 'green' : 'slate'}>{profile.isActive ? t('common.active') : t('common.inactive')}</Badge>
                 </p>
                 <p className="mt-0.5 text-[11px] text-ink-400">
-                  {examLabel[profile.examType] ?? profile.examType} · v{profile.version} · {profile.bands.length} band
+                  {examLabel[profile.examType] ?? profile.examType} · v{profile.version} · {t('super.bandsCount', { n: profile.bands.length })}
                 </p>
               </div>
             </div>
 
             {profile.bands.length === 0 ? (
-              <p className="px-5 py-6 text-center text-xs text-ink-400">Belum ada band skor untuk profil ini.</p>
+              <p className="px-5 py-6 text-center text-xs text-ink-400">{t('super.noBands')}</p>
             ) : (
               <div className="table-wrap border-0">
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>Bagian</th>
-                      <th>Level</th>
-                      <th>Benar (min–max)</th>
-                      <th>Skor (min–max)</th>
-                      <th>Mode</th>
+                      <th>{t('super.sectionCol')}</th>
+                      <th>{t('super.levelCol')}</th>
+                      <th>{t('super.correctRange')}</th>
+                      <th>{t('super.scoreRange')}</th>
+                      <th>{t('super.modeCol')}</th>
                       <th />
                     </tr>
                   </thead>
@@ -95,13 +95,14 @@ export default function SuperScoring() {
           </div>
         ))}
 
-        {profiles.length === 0 ? <p className="text-center text-sm text-ink-400">Belum ada profil skor.</p> : null}
+        {profiles.length === 0 ? <p className="text-center text-sm text-ink-400">{t('super.noProfiles')}</p> : null}
       </div>
     </SuperLayout>
   )
 }
 
 function BandRow({ band, onSave }: { band: Band; onSave: (body: Record<string, unknown>) => void }) {
+  const { t } = useI18n()
   const [form, setForm] = useState({
     rawMin: band.rawMin,
     rawMax: band.rawMax,
@@ -172,7 +173,7 @@ function BandRow({ band, onSave }: { band: Band; onSave: (body: Record<string, u
             setDirty(false)
           }}
         >
-          <Save size={12} /> {dirty ? 'Simpan' : 'Tersimpan'}
+          <Save size={12} /> {dirty ? t('common.save') : t('super.savedLabel')}
         </Button>
       </td>
     </tr>

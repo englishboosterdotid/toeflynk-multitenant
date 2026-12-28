@@ -71,13 +71,6 @@ const skillLabel: Record<string, string> = {
   speaking: 'Speaking',
 }
 
-const groupModeLabel: Record<string, string> = {
-  single: 'Soal tunggal',
-  passage: 'Passage',
-  conversation: 'Percakapan',
-  talk: 'Talk / monolog',
-}
-
 export default function SuperTemplateEditor() {
   const { templateId = '' } = useParams()
   const { t } = useI18n()
@@ -117,25 +110,25 @@ export default function SuperTemplateEditor() {
     },
     onError: (err: any) => {
       setProblems(err?.problems ?? [])
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan')
+      setError(err instanceof Error ? err.message : t('super.savingError'))
     },
   })
 
   const removeSection = useMutation({
     mutationFn: (id: string) => api.del(`/api/admin/sections/${id}`),
     onSuccess: () => void refresh(),
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menghapus bagian'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.removeSectionError')),
   })
 
   const removePart = useMutation({
     mutationFn: (id: string) => api.del(`/api/admin/parts/${id}`),
     onSuccess: () => void refresh(),
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menghapus part'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.removePartError')),
   })
 
   if (detail.isLoading) return <Spinner label={t('common.loading')} />
   const template = detail.data?.template
-  if (!template) return <Alert tone="error">Template tidak ditemukan.</Alert>
+  if (!template) return <Alert tone="error">{t('super.templateMissing')}</Alert>
 
   const sections = detail.data?.sections ?? []
   const settings = template.settingsJson ?? {}
@@ -155,7 +148,10 @@ export default function SuperTemplateEditor() {
     patchTemplate.mutate({ settings: { ...settings, [key]: value } })
 
   return (
-    <SuperLayout title={template.name} subtitle={`v${template.version} · ${totalQuestions} soal · ${totalDuration} menit`}>
+    <SuperLayout
+      title={template.name}
+      subtitle={`v${template.version} · ${t('super.questionsBadge', { n: totalQuestions })} · ${t('super.durationMinutes', { n: totalDuration })}`}
+    >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Link to="/admin/template" className="text-xs font-semibold text-ink-500 hover:text-ink-800">
           ← {t('nav.templates')}
@@ -227,12 +223,12 @@ export default function SuperTemplateEditor() {
                   onBlur={(e) => e.target.value !== template.name && patchTemplate.mutate({ name: e.target.value })}
                 />
               </Field>
-              <Field label="Profil konversi skor">
+              <Field label={t('super.scoringProfileLabel')}>
                 <Select
                   value={template.scoringProfileId ?? ''}
                   onChange={(e) => patchTemplate.mutate({ scoringProfileId: e.target.value })}
                 >
-                  <option value="">— default ujian —</option>
+                  <option value="">{t('super.defaultExamProfile')}</option>
                   {(profiles.data?.profiles ?? [])
                     .filter((profile) => profile.examType === template.examType)
                     .map((profile) => (
@@ -246,13 +242,13 @@ export default function SuperTemplateEditor() {
           </div>
 
           <div className="card p-5">
-            <h2 className="text-sm font-bold">Pengaturan ujian</h2>
+            <h2 className="text-sm font-bold">{t('super.examSettings')}</h2>
             <div className="mt-3 space-y-3">
               {[
-                { key: 'shuffleQuestions', label: 'Acak urutan soal', type: 'toggle' },
-                { key: 'shuffleOptions', label: 'Acak urutan pilihan', type: 'toggle' },
-                { key: 'allowBack', label: 'Boleh kembali ke soal sebelumnya', type: 'toggle' },
-                { key: 'showResult', label: 'Tampilkan hasil ke peserta', type: 'toggle' },
+                { key: 'shuffleQuestions', label: t('super.shuffleQuestions'), type: 'toggle' },
+                { key: 'shuffleOptions', label: t('super.shuffleOptions'), type: 'toggle' },
+                { key: 'allowBack', label: t('super.allowBack'), type: 'toggle' },
+                { key: 'showResult', label: t('super.showResult'), type: 'toggle' },
               ].map((item) => (
                 <label key={item.key} className="flex cursor-pointer items-center justify-between gap-3 text-xs font-semibold text-ink-700">
                   {item.label}
@@ -265,7 +261,7 @@ export default function SuperTemplateEditor() {
                 </label>
               ))}
 
-              <Field label="Batas pelanggaran (auto-submit)">
+              <Field label={t('super.maxViolations')}>
                 <Input
                   type="number"
                   min={1}
@@ -274,7 +270,7 @@ export default function SuperTemplateEditor() {
                   onBlur={(e) => setSetting('maxViolations', Number(e.target.value))}
                 />
               </Field>
-              <Field label="Kecualikan soal dari N attempt terakhir" hint="Mengurangi pengulangan soal antar percobaan.">
+              <Field label={t('super.excludeLastAttempts')} hint={t('super.excludeLastAttemptsHint')}>
                 <Input
                   type="number"
                   min={0}
@@ -287,13 +283,13 @@ export default function SuperTemplateEditor() {
           </div>
 
           <div className="card p-5">
-            <h2 className="text-sm font-bold">Ringkasan blueprint</h2>
+            <h2 className="text-sm font-bold">{t('super.blueprintSummary')}</h2>
             <dl className="mt-3 space-y-2 text-xs">
               {[
-                ['Bagian', sections.length],
-                ['Part / tipe soal', sections.reduce((sum, section) => sum + section.parts.length, 0)],
-                ['Total soal', totalQuestions],
-                ['Durasi', `${totalDuration} menit`],
+                [t('super.sectionCol'), sections.length],
+                [t('super.partsTypes'), sections.reduce((sum, section) => sum + section.parts.length, 0)],
+                [t('super.totalQuestions'), totalQuestions],
+                [t('super.durationLabel'), t('super.durationMinutes', { n: totalDuration })],
               ].map(([label, value]) => (
                 <div key={String(label)} className="flex items-center justify-between">
                   <dt className="text-ink-500">{label}</dt>
@@ -366,8 +362,8 @@ function SectionCard({
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-2 text-sm font-bold text-ink-900">
             {skillLabel[section.skill] ?? section.skill}
-            <Badge tone="slate">{section.parts.length} part</Badge>
-            <Badge tone="blue">{questions} soal</Badge>
+            <Badge tone="slate">{t('super.partsBadge', { n: section.parts.length })}</Badge>
+            <Badge tone="blue">{t('super.questionsBadge', { n: questions })}</Badge>
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -381,7 +377,7 @@ function SectionCard({
               onBlur={() => Number(duration) !== section.durationMin && onPatch({ durationMin: Number(duration) })}
               className="w-16 px-2 py-1 text-xs"
             />
-            <span className="text-[11px] text-ink-400">menit</span>
+            <span className="text-[11px] text-ink-400">{t('super.minutesShort')}</span>
           </div>
           <button onClick={onRemoveSection} className="rounded-lg p-1.5 text-ink-400 hover:bg-rose-50 hover:text-rose-600">
             <Trash2 size={14} />
@@ -391,7 +387,7 @@ function SectionCard({
 
       {open ? (
         <div className="space-y-3 px-4 py-4">
-          <Field label="Instruksi bagian" hint="Ditampilkan sebelum peserta masuk ke bagian ini.">
+          <Field label={t('super.sectionInstructions')} hint={t('super.sectionInstructionsHint')}>
             <Textarea
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
@@ -429,6 +425,7 @@ function PartRow({
   onRemove: () => void
   onPatch: (body: Record<string, unknown>) => void
 }) {
+  const { t } = useI18n()
   const [form, setForm] = useState({
     questionCount: part.questionCount,
     groupMode: part.groupMode,
@@ -459,6 +456,12 @@ function PartRow({
   }, [form, dirty, onPatch])
 
   const quota = form.groupMode === 'single' ? form.questionCount : form.groupCount * (form.questionsPerGroup || 1)
+  const groupModeLabel: Record<string, string> = {
+    single: t('super.gmGroup'),
+    passage: t('super.gmPassage'),
+    conversation: t('super.gmConversation'),
+    talk: t('super.gmTalk'),
+  }
 
   return (
     <div className="rounded-xl border border-ink-200 bg-ink-50/50 p-3">
@@ -470,7 +473,7 @@ function PartRow({
           {dirty ? <Loader2 size={11} className="animate-spin text-ink-400" /> : null}
         </div>
         <div className="flex items-center gap-2">
-          <Badge tone={quota > 0 ? 'blue' : 'red'}>{quota} soal</Badge>
+          <Badge tone={quota > 0 ? 'blue' : 'red'}>{t('super.questionsBadge', { n: quota })}</Badge>
           <button onClick={onRemove} className="rounded-md p-1 text-ink-400 hover:bg-rose-50 hover:text-rose-600">
             <X size={13} />
           </button>
@@ -479,7 +482,7 @@ function PartRow({
 
       <div className="mt-3 grid gap-2 sm:grid-cols-3">
         <label className="block">
-          <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">Mode</span>
+          <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">{t('super.modeCol')}</span>
           <Select
             value={form.groupMode}
             onChange={(e) => update({ groupMode: e.target.value as any })}
@@ -495,7 +498,7 @@ function PartRow({
 
         {form.groupMode === 'single' ? (
           <label className="block">
-            <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">Jumlah soal</span>
+            <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">{t('super.questionsCountLabel')}</span>
             <Input
               type="number"
               min={0}
@@ -507,7 +510,7 @@ function PartRow({
         ) : (
           <>
             <label className="block">
-              <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">Jumlah grup</span>
+              <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">{t('super.groupCount')}</span>
               <Input
                 type="number"
                 min={0}
@@ -517,7 +520,7 @@ function PartRow({
               />
             </label>
             <label className="block">
-              <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">Soal per grup</span>
+              <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">{t('super.perGroup')}</span>
               <Input
                 type="number"
                 min={0}
@@ -536,14 +539,14 @@ function PartRow({
             onChange={(e) => update({ audioMode: e.target.value as any })}
             className="mt-1 px-2 py-1 text-xs"
           >
-            <option value="per_question">Per soal</option>
-            <option value="per_group">Per grup</option>
-            <option value="section">Per bagian</option>
+            <option value="per_question">{t('super.audioPerQuestion')}</option>
+            <option value="per_group">{t('super.audioPerGroup')}</option>
+            <option value="section">{t('super.audioPerSection')}</option>
           </Select>
         </label>
 
         <label className="block">
-          <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">Pool minimum</span>
+          <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">{t('super.poolMin')}</span>
           <Input
             type="number"
             min={0}
@@ -554,14 +557,14 @@ function PartRow({
         </label>
 
         <label className="block">
-          <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">Bila soal kurang</span>
+          <span className="text-[10px] font-bold uppercase tracking-wide text-ink-400">{t('super.shortfallLabel')}</span>
           <Select
             value={form.onShortfall}
             onChange={(e) => update({ onShortfall: e.target.value as any })}
             className="mt-1 px-2 py-1 text-xs"
           >
-            <option value="fail">Gagalkan attempt</option>
-            <option value="best_effort">Gunakan seadanya</option>
+            <option value="fail">{t('super.shortfallFail')}</option>
+            <option value="best_effort">{t('super.shortfallBestEffort')}</option>
           </Select>
         </label>
       </div>
@@ -595,7 +598,7 @@ function AddSectionModal({
       onClose()
       setError('')
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menambah bagian'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.addSectionError')),
   })
 
   return (
@@ -615,7 +618,7 @@ function AddSectionModal({
       }
     >
       <div className="space-y-3">
-        <Field label="Skill / bagian">
+        <Field label={t('super.skillLabel')}>
           <Select value={form.skill} onChange={(e) => setForm((prev) => ({ ...prev, skill: e.target.value }))}>
             {Object.entries(skillLabel).map(([value, label]) => (
               <option key={value} value={value}>
@@ -624,7 +627,7 @@ function AddSectionModal({
             ))}
           </Select>
         </Field>
-        <Field label="Durasi (menit)">
+        <Field label={t('super.durationMinLabel')}>
           <Input
             type="number"
             min={1}
@@ -633,7 +636,7 @@ function AddSectionModal({
             onChange={(e) => setForm((prev) => ({ ...prev, durationMin: Number(e.target.value) }))}
           />
         </Field>
-        <Field label="Instruksi (opsional)">
+        <Field label={t('super.instructionsOptional')}>
           <Textarea value={form.instructions} onChange={(e) => setForm((prev) => ({ ...prev, instructions: e.target.value }))} />
         </Field>
         {error ? <Alert tone="error">{error}</Alert> : null}
@@ -659,6 +662,12 @@ function AddPartModal({
 }) {
   const { t } = useI18n()
   const available = families.filter((family) => family.examType === examType && family.skill === section?.skill)
+  const groupModeLabel: Record<string, string> = {
+    single: t('super.gmGroup'),
+    passage: t('super.gmPassage'),
+    conversation: t('super.gmConversation'),
+    talk: t('super.gmTalk'),
+  }
 
   const [form, setForm] = useState({
     familyId: '',
@@ -685,7 +694,7 @@ function AddPartModal({
       setError('')
       setForm((prev) => ({ ...prev, familyId: '', questionCount: 6, groupCount: 1, questionsPerGroup: 2 }))
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menambah part'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.addPartError')),
   })
 
   return (
@@ -705,9 +714,9 @@ function AddPartModal({
       }
     >
       <div className="space-y-3">
-        <Field label={t('super.family')} hint="Tipe soal sesuai format resmi ujian.">
+        <Field label={t('super.family')} hint={t('super.familyHint')}>
           <Select value={form.familyId} onChange={(e) => setForm((prev) => ({ ...prev, familyId: e.target.value }))}>
-            <option value="">— pilih tipe —</option>
+            <option value="">{t('super.choosePartType')}</option>
             {available.map((family) => (
               <option key={family.id} value={family.id}>
                 {family.name} ({family.code})
@@ -759,9 +768,9 @@ function AddPartModal({
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Audio">
             <Select value={form.audioMode} onChange={(e) => setForm((prev) => ({ ...prev, audioMode: e.target.value as any }))}>
-              <option value="per_question">Per soal</option>
-              <option value="per_group">Per grup</option>
-              <option value="section">Per bagian</option>
+              <option value="per_question">{t('super.audioPerQuestion')}</option>
+              <option value="per_group">{t('super.audioPerGroup')}</option>
+              <option value="section">{t('super.audioPerSection')}</option>
             </Select>
           </Field>
           <Field label={t('super.poolMin')}>
@@ -775,11 +784,11 @@ function AddPartModal({
         </div>
 
         <div className="rounded-xl bg-ink-50 px-3 py-2.5 text-xs text-ink-500">
-          Kuota soal part ini:{' '}
+          {t('super.partQuota')}{' '}
           <span className="font-bold text-ink-800">
             {form.groupMode === 'single' ? form.questionCount : form.groupCount * (form.questionsPerGroup || 1)}
           </span>{' '}
-          soal
+          {t('super.questionsCount')}
         </div>
 
         {error ? <Alert tone="error">{error}</Alert> : null}

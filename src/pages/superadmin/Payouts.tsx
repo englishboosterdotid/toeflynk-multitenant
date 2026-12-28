@@ -79,7 +79,7 @@ export default function SuperPayouts() {
       setError('')
       refresh()
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menyetujui'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.approveError')),
   })
 
   const reject = useMutation({
@@ -90,7 +90,7 @@ export default function SuperPayouts() {
       setError('')
       refresh()
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menolak'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.rejectError')),
   })
 
   const approveAffiliate = useMutation({
@@ -104,7 +104,7 @@ export default function SuperPayouts() {
       setAffiliateError('')
       refresh()
     },
-    onError: (err) => setAffiliateError(err instanceof Error ? err.message : 'Gagal menyetujui'),
+    onError: (err) => setAffiliateError(err instanceof Error ? err.message : t('super.approveError')),
   })
 
   const rejectAffiliate = useMutation({
@@ -116,7 +116,7 @@ export default function SuperPayouts() {
       setAffiliateError('')
       refresh()
     },
-    onError: (err) => setAffiliateError(err instanceof Error ? err.message : 'Gagal menolak'),
+    onError: (err) => setAffiliateError(err instanceof Error ? err.message : t('super.rejectError')),
   })
 
   if (isLoading) return <Spinner label={t('common.loading')} />
@@ -128,7 +128,7 @@ export default function SuperPayouts() {
   return (
     <SuperLayout
       title={t('nav.payouts')}
-      subtitle={`${pending.length} reseller + ${pendingAffiliate.length} afiliasi menunggu review`}
+      subtitle={t('super.payoutsSubtitle', { resellers: pending.length, affiliates: pendingAffiliate.length })}
     >
       {error && !approving && !rejecting ? <Alert tone="error">{error}</Alert> : null}
 
@@ -138,7 +138,7 @@ export default function SuperPayouts() {
             <tr>
               <th>Reseller</th>
               <th>{t('reseller.amount')}</th>
-              <th>Rekening</th>
+              <th>{t('super.account')}</th>
               <th>{t('common.date')}</th>
               <th>{t('common.status')}</th>
               <th />
@@ -163,7 +163,7 @@ export default function SuperPayouts() {
                   {row.note ? <p className="mt-1 max-w-40 truncate text-[11px] text-rose-500">{row.note}</p> : null}
                   {row.proofUrl ? (
                     <a href={row.proofUrl} target="_blank" rel="noreferrer" className="mt-1 block text-[11px] font-semibold text-brand-600 hover:underline">
-                      Bukti transfer
+                      {t('super.proofLink')}
                     </a>
                   ) : null}
                 </td>
@@ -204,21 +204,19 @@ export default function SuperPayouts() {
       </div>
 
       <div className="mt-8">
-        <h2 className="text-sm font-semibold text-ink-800">Pencairan komisi afiliasi</h2>
-        <p className="mt-1 text-xs text-ink-500">
-          Komisi sudah dipotong dari saldo reseller saat konversi. Persetujuan hanya mencatat pembayaran, bukan memotong saldo lagi.
-        </p>
+        <h2 className="text-sm font-semibold text-ink-800">{t('super.affiliatePayouts')}</h2>
+        <p className="mt-1 text-xs text-ink-500">{t('super.affiliatePayoutsHint')}</p>
         {affiliatePayouts.isLoading ? (
-          <div className="mt-3"><Spinner label="Memuat pencairan afiliasi…" /></div>
+          <div className="mt-3"><Spinner label={t('super.loadingAffiliatePayouts')} /></div>
         ) : (
           <div className="table-wrap mt-3">
             <table className="table">
               <thead>
                 <tr>
-                  <th>Afiliasi</th>
+                  <th>{t('super.affiliate')}</th>
                   <th>Reseller</th>
                   <th>{t('reseller.amount')}</th>
-                  <th>Rekening</th>
+                  <th>{t('super.account')}</th>
                   <th>{t('common.date')}</th>
                   <th>{t('common.status')}</th>
                   <th />
@@ -244,12 +242,12 @@ export default function SuperPayouts() {
                     <td>
                       <StatusBadge
                         status={row.status}
-                        label={row.status === 'paid' ? 'Dibayar' : row.status === 'rejected' ? 'Ditolak' : 'Menunggu'}
+                        label={row.status === 'paid' ? t('super.paid') : row.status === 'rejected' ? t('status.rejected') : t('status.pending')}
                       />
                       {row.note ? <p className="mt-1 max-w-40 truncate text-[11px] text-rose-500">{row.note}</p> : null}
                       {row.proofUrl ? (
                         <a href={row.proofUrl} target="_blank" rel="noreferrer" className="mt-1 block text-[11px] font-semibold text-brand-600 hover:underline">
-                          Bukti transfer
+                          {t('super.proofLink')}
                         </a>
                       ) : null}
                     </td>
@@ -312,13 +310,12 @@ export default function SuperPayouts() {
       >
         <div className="space-y-3">
           <p className="text-sm text-ink-600">
-            Setujui pencairan <span className="font-bold">{idr(approving?.amountIdr ?? 0)}</span> untuk{' '}
-            <span className="font-semibold">{approving?.tenantName}</span>.
+            {t('super.approvePayout', { amount: idr(approving?.amountIdr ?? 0), tenant: approving?.tenantName ?? '' })}
           </p>
           <div className="rounded-xl bg-ink-50 px-3 py-2.5 text-xs text-ink-600">
             {approving?.bankName} · {approving?.accountNumber} · {approving?.accountHolder}
           </div>
-          <Field label={t('super.proof')} hint="Opsional — tautan bukti transfer.">
+          <Field label={t('super.proof')} hint={t('super.proofHint')}>
             <Input value={proofUrl} onChange={(e) => setProofUrl(e.target.value)} placeholder="https://…" />
           </Field>
           {error ? <Alert tone="error">{error}</Alert> : null}
@@ -342,7 +339,7 @@ export default function SuperPayouts() {
       >
         <div className="space-y-3">
           <Field label={t('reseller.reason')}>
-            <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Alasan penolakan…" />
+            <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('super.rejectReasonPlaceholder')} />
           </Field>
           {error ? <Alert tone="error">{error}</Alert> : null}
         </div>
@@ -351,7 +348,7 @@ export default function SuperPayouts() {
       <Modal
         open={Boolean(affiliateApproving)}
         onClose={() => setAffiliateApproving(null)}
-        title="Konfirmasi komisi afiliasi"
+        title={t('super.affiliateConfirmTitle')}
         footer={
           <>
             <Button variant="ghost" onClick={() => setAffiliateApproving(null)}>
@@ -365,13 +362,16 @@ export default function SuperPayouts() {
       >
         <div className="space-y-3">
           <p className="text-sm text-ink-600">
-            Konfirmasi pembayaran <span className="font-bold">{idr(affiliateApproving?.amountIdr ?? 0)}</span> untuk{' '}
-            <span className="font-semibold">{affiliateApproving?.affiliateName}</span> dari {affiliateApproving?.tenantName}.
+            {t('super.affiliateConfirmBody', {
+              amount: idr(affiliateApproving?.amountIdr ?? 0),
+              affiliate: affiliateApproving?.affiliateName ?? '',
+              tenant: affiliateApproving?.tenantName ?? '',
+            })}
           </p>
           <div className="rounded-xl bg-ink-50 px-3 py-2.5 text-xs text-ink-600">
             {affiliateApproving?.bank} · {affiliateApproving?.accountNumber} · {affiliateApproving?.accountHolder}
           </div>
-          <Field label={t('super.proof')} hint="Opsional — tautan bukti transfer.">
+          <Field label={t('super.proof')} hint={t('super.proofHint')}>
             <Input
               value={affiliateProofUrl}
               onChange={(e) => setAffiliateProofUrl(e.target.value)}
@@ -385,7 +385,7 @@ export default function SuperPayouts() {
       <Modal
         open={Boolean(affiliateRejecting)}
         onClose={() => setAffiliateRejecting(null)}
-        title="Tolak pencairan afiliasi"
+        title={t('super.affiliateRejectTitle')}
         footer={
           <>
             <Button variant="ghost" onClick={() => setAffiliateRejecting(null)}>
@@ -403,14 +403,16 @@ export default function SuperPayouts() {
       >
         <div className="space-y-3">
           <p className="text-sm text-ink-600">
-            Menolak pengajuan <span className="font-bold">{idr(affiliateRejecting?.amountIdr ?? 0)}</span> untuk{' '}
-            <span className="font-semibold">{affiliateRejecting?.affiliateName}</span>. Komisi akan tersedia lagi untuk diajukan ulang.
+            {t('super.affiliateRejectBody', {
+              amount: idr(affiliateRejecting?.amountIdr ?? 0),
+              affiliate: affiliateRejecting?.affiliateName ?? '',
+            })}
           </p>
           <Field label={t('reseller.reason')}>
             <Input
               value={affiliateNote}
               onChange={(e) => setAffiliateNote(e.target.value)}
-              placeholder="Alasan penolakan…"
+              placeholder={t('super.rejectReasonPlaceholder')}
             />
           </Field>
           {affiliateError ? <Alert tone="error">{affiliateError}</Alert> : null}

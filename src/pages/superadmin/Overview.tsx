@@ -68,7 +68,7 @@ export default function SuperOverview() {
   const approve = useMutation({
     mutationFn: (id: string) => api.post(`/api/admin/payouts/${id}/approve`, {}),
     onSuccess: refresh,
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menyetujui'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.approveError')),
   })
 
   const reject = useMutation({
@@ -79,29 +79,29 @@ export default function SuperOverview() {
       setError('')
       refresh()
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menolak'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('super.rejectError')),
   })
 
   if (isLoading) return <Spinner label={t('common.loading')} />
   if (!data) return null
 
   return (
-    <SuperLayout title={t('nav.overview')} subtitle="Ringkasan platform">
+    <SuperLayout title={t('nav.overview')} subtitle={t('super.overviewSubtitle')}>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
         <Stat label={t('super.tenants')} value={data.stats.tenants} icon={<Building2 size={18} />} />
         <Stat label={t('super.users')} value={data.stats.users} icon={<Users size={18} />} />
         <Stat label={t('nav.orders')} value={data.stats.orders} icon={<CreditCard size={18} />} />
         <Stat label={t('super.gmv')} value={idr(data.stats.gmvIdr)} icon={<Wallet size={18} />} />
         <Stat label={t('super.commission')} value={idr(data.stats.commissionIdr)} icon={<Percent size={18} />} />
-        <Stat label="Email gagal" value={data.stats.mailFailed} icon={<Mail size={18} />} />
+        <Stat label={t('super.emailFailed')} value={data.stats.mailFailed} icon={<Mail size={18} />} />
       </div>
 
       {mails.data?.mails.length ? (
         <Card className="mt-5 p-0">
           <div className="flex items-center justify-between border-b border-ink-100 px-5 py-4">
-            <h2 className="text-sm font-bold">Email belum terkirim</h2>
+            <h2 className="text-sm font-bold">{t('super.mailUnsent')}</h2>
             <span className="text-[11px] text-ink-400">
-              {mails.data.stats.pending} menunggu · {mails.data.stats.failed} gagal permanen
+              {t('super.mailStats', { pending: mails.data.stats.pending, failed: mails.data.stats.failed })}
             </span>
           </div>
           <ul className="divide-y divide-ink-100">
@@ -110,7 +110,7 @@ export default function SuperOverview() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold">{mail.subject}</p>
                   <p className="truncate text-[11px] text-ink-500">
-                    {mail.to} · percobaan {mail.attempts} · {dateOnly(mail.createdAt)}
+                    {mail.to} · {t('super.attemptsCount', { n: mail.attempts })} · {dateOnly(mail.createdAt)}
                   </p>
                   {mail.lastError ? (
                     <p className="mt-0.5 truncate text-[11px] text-rose-600">{mail.lastError}</p>
@@ -128,12 +128,12 @@ export default function SuperOverview() {
           <div className="flex items-center justify-between border-b border-ink-100 px-5 py-4">
             <h2 className="text-sm font-bold">{t('super.pendingPayouts')}</h2>
             <Link to="/admin/payout" className="text-xs font-semibold text-brand-600 hover:underline">
-              Lihat semua
+              {t('super.viewAll')}
             </Link>
           </div>
 
           {data.pendingPayouts.length === 0 ? (
-            <div className="px-5 py-8 text-center text-sm text-ink-400">Tidak ada pencairan menunggu.</div>
+            <div className="px-5 py-8 text-center text-sm text-ink-400">{t('super.noPendingPayouts')}</div>
           ) : (
             <ul className="divide-y divide-ink-100">
               {data.pendingPayouts.map((payout) => (
@@ -177,14 +177,14 @@ export default function SuperOverview() {
 
         <Card className="p-0">
           <div className="flex items-center justify-between border-b border-ink-100 px-5 py-4">
-            <h2 className="text-sm font-bold">Reseller terbaru</h2>
+            <h2 className="text-sm font-bold">{t('super.newestResellers')}</h2>
             <Link to="/admin/tenant" className="text-xs font-semibold text-brand-600 hover:underline">
-              Lihat semua
+              {t('super.viewAll')}
             </Link>
           </div>
 
           {data.recentTenants.length === 0 ? (
-            <EmptyState title="Belum ada reseller" />
+            <EmptyState title={t('super.noResellers')} />
           ) : (
             <ul className="divide-y divide-ink-100">
               {data.recentTenants.map((tenant) => (
@@ -235,8 +235,8 @@ export default function SuperOverview() {
         }
       >
         <div className="space-y-3">
-          <p className="text-sm text-ink-600">Berikan alasan penolakan agar reseller bisa memperbaiki pengajuannya.</p>
-          <textarea className="input min-h-24" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Alasan penolakan…" />
+          <p className="text-sm text-ink-600">{t('super.rejectReasonHint')}</p>
+          <textarea className="input min-h-24" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('super.rejectReasonPlaceholder')} />
           {error ? <Alert tone="error">{error}</Alert> : null}
         </div>
       </Modal>
