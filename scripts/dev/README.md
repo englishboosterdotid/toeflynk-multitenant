@@ -1,0 +1,35 @@
+# scripts/dev
+
+Skrip verifikasi lokal (API + browser) dan screenshot hasil pengujian. Folder ini
+**diabaikan git** (lihat `.gitignore` di root) dan bukan bagian aplikasi.
+
+## Isi
+
+- `verify-p1.ts` … `verify-p6.ts`, `verify-super-i18n.mjs`, dll. — skrip verifikasi
+  per batch fitur. Sebagian besar butuh server lokal di `http://127.0.0.1:3000`
+  dan database hasil `bun run db:seed`.
+- `shots/` — screenshot hasil verifikasi browser.
+- `debug-push-ui.mjs` — utilitas debug Web Push (memakai profil Chrome persisten).
+
+## Menjalankan
+
+```bash
+bun run db:migrate && bun run db:seed   # sekali, siapkan DB lokal
+bun run build && bun run start          # server di :3000
+node scripts/dev/verify-p6.ts           # atau: bun run scripts/dev/verify-p6.ts
+node scripts/dev/verify-super-i18n.mjs
+```
+
+Skrip browser memakai `playwright-core` dan Chrome lokal
+(`C:/Program Files/Google/Chrome/Application/chrome.exe`). Ganti `executablePath`
+bila lokasi Chrome berbeda.
+
+## Catatan
+
+- Skrip verifikasi biasanya membuat data uji lalu menghapusnya kembali. Periksa
+  output `cleanup` di akhir skrip sebelum menjalankannya di database yang berisi
+  data penting.
+- Profil Chrome sementara (`.push-profile-*`) dibuat oleh uji Web Push dan boleh
+  dihapus kapan saja.
+- Screenshot baru dari skrip akan tertulis di `scripts/dev/`; pindahkan ke
+  `shots/` bila ingin tetap rapi.

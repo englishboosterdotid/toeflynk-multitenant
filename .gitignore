@@ -22,7 +22,8 @@ public/uploads/*
 !public/uploads/.gitkeep
 
 # Screenshot & skrip verifikasi lokal (bukan bagian aplikasi).
-scripts/dev/
+scripts/dev/*
+!scripts/dev/README.md
 
 # Catatan email sementara dari pengujian lokal.
 .e
