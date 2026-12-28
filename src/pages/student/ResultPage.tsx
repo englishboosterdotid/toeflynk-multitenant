@@ -57,7 +57,7 @@ export default function ResultPage() {
           <ChevronLeft size={16} /> {t('student.backToDashboard')}
         </Link>
         <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => window.print()}>
-          <Printer size={14} /> Cetak / Simpan PDF
+          <Printer size={14} /> {t('result.printPdf')}
         </button>
       </div>
 
@@ -143,7 +143,7 @@ export default function ResultPage() {
           </div>
 
           <div className="card">
-            <h2 className="text-sm font-bold uppercase tracking-wide text-ink-500">Per part</h2>
+            <h2 className="text-sm font-bold uppercase tracking-wide text-ink-500">{t('result.perPart')}</h2>
             <div className="mt-3 divide-y divide-ink-100">
               {data.parts.map((part) => (
                 <div key={part.partId} className="flex items-center justify-between py-2 text-sm">
@@ -156,7 +156,7 @@ export default function ResultPage() {
             </div>
             {data.attempt.status !== 'in_progress' ? (
               <Link to={`/${slug}/app/hasil/${data.attempt.id}/review`} className="btn-ghost mt-4 w-full">
-                <ListChecks size={16} /> Review jawaban
+                <ListChecks size={16} /> {t('result.reviewAnswers')}
               </Link>
             ) : null}
           </div>

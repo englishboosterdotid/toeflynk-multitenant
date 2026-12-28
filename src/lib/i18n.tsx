@@ -72,6 +72,7 @@ const id = {
     correct: 'Benar', integrity: 'Integritas', violations: 'Pelanggaran', certificate: 'Sertifikat',
     verify: 'Verifikasi', print: 'Cetak sertifikat', pending: 'Sebagian jawaban menunggu penilaian manual.',
     notFound: 'Hasil tidak ditemukan',
+    printPdf: 'Cetak / Simpan PDF', perPart: 'Per bagian', reviewAnswers: 'Review jawaban',
   },
   reseller: {
     revenue: 'Pendapatan', monthRevenue: 'Bulan ini', balance: 'Saldo', students: 'Siswa',
@@ -298,6 +299,7 @@ const en: typeof id = {
     correct: 'Correct', integrity: 'Integrity', violations: 'Violations', certificate: 'Certificate',
     verify: 'Verify', print: 'Print certificate', pending: 'Some answers are awaiting manual grading.',
     notFound: 'Result not found',
+    printPdf: 'Print / Save PDF', perPart: 'Per part', reviewAnswers: 'Review answers',
   },
   reseller: {
     revenue: 'Revenue', monthRevenue: 'This month', balance: 'Balance', students: 'Students',
