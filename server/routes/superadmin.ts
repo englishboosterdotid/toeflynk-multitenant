@@ -41,6 +41,7 @@ import { recordPayout } from '../services/ledger'
 import { affiliatePayoutMail, deliverMail, listProblemMails, mailStats, queueMail } from '../services/mail'
 import { notifyTenantStaff } from '../services/notifications'
 import { monitoringSnapshot } from '../services/monitoring'
+import { extendAttemptDeadline, sendProctorMessage } from '../services/proctoring'
 import { TIERS, TIER_LABEL, setTenantTier, type Tier } from '../services/tiers'
 
 export const superRoutes = new Hono<AppEnv>()
@@ -50,6 +51,24 @@ superRoutes.use('/bank/restore', rateLimit({ kind: 'STRICT', scope: 'admin:resto
 
 /** Snapshot sekali — dipakai fallback bila browser tidak mendukung SSE. */
 superRoutes.get('/monitoring', async (c) => c.json(await monitoringSnapshot()))
+
+/** Pengawas menambah waktu ujian peserta yang sedang berjalan. */
+superRoutes.post('/monitoring/attempts/:id/extend', async (c) => {
+  const user = c.get('user')!
+  const body = z.object({ minutes: z.number().int() }).parse(await c.req.json())
+  const result = await extendAttemptDeadline(c.req.param('id'), body.minutes, user.id)
+  if (!result.ok) return c.json({ error: result.error }, result.status)
+  return c.json({ ok: true, deadlineAt: result.deadlineAt, minutes: result.minutes })
+})
+
+/** Pengawas mengirim pesan yang tampil langsung di layar ujian peserta. */
+superRoutes.post('/monitoring/attempts/:id/message', async (c) => {
+  const user = c.get('user')!
+  const body = z.object({ text: z.string() }).parse(await c.req.json())
+  const result = await sendProctorMessage(c.req.param('id'), body.text, user.id)
+  if (!result.ok) return c.json({ error: result.error }, result.status)
+  return c.json({ ok: true, message: result.message })
+})
 
 /**
  * Server-Sent Events untuk panel monitoring. Tiap 3 detik kirim snapshot baru.

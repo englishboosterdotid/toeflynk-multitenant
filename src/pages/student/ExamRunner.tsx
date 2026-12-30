@@ -97,6 +97,13 @@ export default function ExamRunner() {
   const [submitting, setSubmitting] = useState(false)
   /** Status antrean jawaban lokal: saved | pending | saving | offline. */
   const [syncState, setSyncState] = useState<'saved' | 'pending' | 'saving' | 'offline'>('saved')
+  /** Kontrol pengawas: deadline bisa diperpanjang & pesan tampil di layar ujian. */
+  const [liveDeadline, setLiveDeadline] = useState<number | null>(null)
+  const [proctorMessage, setProctorMessage] = useState<string | null>(null)
+  const [extensionNotice, setExtensionNotice] = useState('')
+  const seenMessages = useRef<Set<string>>(new Set())
+  const seenExtensions = useRef<Set<string>>(new Set())
+  const extensionsInit = useRef(false)
 
   // Antrean offline: perubahan jawaban disimpan di localStorage per attempt dan
   // dikirim ulang otomatis saat koneksi kembali (pola yang sama dengan Nalar CBT).
@@ -112,7 +119,7 @@ export default function ExamRunner() {
   const draftKey = attempt ? `toeflynk:attempt-draft:${attempt.id}` : ''
   const items = data?.items ?? []
   const current = items[index]
-  const deadline = attempt ? new Date(attempt.deadlineAt).getTime() : 0
+  const deadline = liveDeadline ?? (attempt ? new Date(attempt.deadlineAt).getTime() : 0)
 
   // Saat berpindah attempt (komponen dipakai ulang), mulai ulang status antrean.
   useEffect(() => {
@@ -183,6 +190,50 @@ export default function ExamRunner() {
   }, [attempt])
 
   const remaining = Math.max(0, Math.floor((deadline - now) / 1000))
+
+  // Polling ringan ke server: pengawas bisa menambah waktu atau mengirim pesan.
+  useEffect(() => {
+    if (!started || !attempt || attempt.status !== 'in_progress') return
+    let alive = true
+    const poll = async () => {
+      try {
+        const res = await api.get<{
+          status: string
+          deadlineAt: string
+          messages: { id: string; text: string; at: string }[]
+          extensions: { id: string; minutes: number; deadlineAt: string; at: string }[]
+        }>(`/api/t/${slug}/student/attempts/${attempt.id}/live`)
+        if (!alive) return
+        setLiveDeadline(new Date(res.deadlineAt).getTime())
+        const freshMessages = res.messages.filter((row) => !seenMessages.current.has(row.id))
+        for (const row of res.messages) seenMessages.current.add(row.id)
+        if (freshMessages.length) setProctorMessage(freshMessages[freshMessages.length - 1].text)
+        if (!extensionsInit.current) {
+          for (const row of res.extensions) seenExtensions.current.add(row.id)
+          extensionsInit.current = true
+        } else {
+          const freshExtensions = res.extensions.filter((row) => !seenExtensions.current.has(row.id))
+          for (const row of res.extensions) seenExtensions.current.add(row.id)
+          const latest = freshExtensions[freshExtensions.length - 1]
+          if (latest) {
+            setExtensionNotice(t('student.timeExtended', { minutes: latest.minutes }))
+            setTimeout(() => setExtensionNotice(''), 6000)
+          }
+        }
+        if (res.status !== 'in_progress' && !submittingRef.current) {
+          navigate(`/${slug}/app/hasil/${attempt.id}`)
+        }
+      } catch {
+        /* offline atau server sibuk — coba lagi di polling berikutnya */
+      }
+    }
+    void poll()
+    const timer = setInterval(() => void poll(), 15_000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [started, attempt, navigate, slug, t])
 
   const markPending = useCallback(() => {
     pending.current = true
@@ -653,6 +704,24 @@ export default function ExamRunner() {
       {notice ? (
         <div className="fixed left-1/2 top-20 z-40 -translate-x-1/2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-lg">
           <AlertTriangle size={14} className="mr-1 inline" /> {notice}
+        </div>
+      ) : null}
+
+      {extensionNotice ? (
+        <div className="fixed left-1/2 top-20 z-40 -translate-x-1/2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-lg" role="status">
+          {extensionNotice}
+        </div>
+      ) : null}
+
+      {proctorMessage ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink-900/60 px-5" role="dialog" aria-modal="true" aria-label={t('student.proctorMessageTitle')}>
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+            <p className="text-xs font-bold uppercase tracking-wide text-brand-600">{t('student.proctorMessageTitle')}</p>
+            <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-ink-800">{proctorMessage}</p>
+            <Button className="mt-5 w-full" onClick={() => setProctorMessage(null)}>
+              {t('student.proctorMessageOk')}
+            </Button>
+          </div>
         </div>
       ) : null}
 

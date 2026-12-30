@@ -49,6 +49,7 @@ import { buildAttempt } from '../services/randomizer'
 import { formatScore, scoreAttempt, type ScoringBand } from '../services/scoring'
 import { levelFor } from '../services/conversion'
 import { notifyTenantStaff } from '../services/notifications'
+import { listProctorUpdates } from '../services/proctoring'
 import { redeemVoucher } from '../services/vouchers'
 import { checkExamAccess } from '../services/exam-access'
 import { triggerWebhooks } from '../services/webhooks-out'
@@ -502,6 +503,18 @@ studentRoutes.get('/attempts/:id', async (c) => {
   const attempt = await ownedAttempt(c.req.param('id'), c)
   if (!attempt) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
   return c.json(await attemptPayload(attempt, true))
+})
+
+/**
+ * Polling ringan untuk layar ujian: deadline terbaru (bisa diperpanjang pengawas)
+ * dan pesan dari pengawas. Dipakai ExamRunner tiap 15 detik.
+ */
+studentRoutes.get('/attempts/:id/live', async (c) => {
+  const attempt = await ownedAttempt(c.req.param('id'), c)
+  if (!attempt) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+  const updates = await listProctorUpdates(attempt.id)
+  if (!updates) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+  return c.json(updates)
 })
 
 studentRoutes.patch('/attempts/:id/answers', async (c) => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Activity, AlertTriangle, Clock3, Radio, ShieldAlert } from 'lucide-react'
-import { Badge, EmptyState, Stat } from '../../components/ui'
+import { Activity, AlertTriangle, Clock3, MessageSquare, PlusCircle, Radio, ShieldAlert } from 'lucide-react'
+import { Badge, Button, EmptyState, Input, Modal, Stat, Textarea } from '../../components/ui'
 import { api } from '../../lib/api'
 import { locale, useI18n } from '../../lib/i18n'
 import { SuperLayout } from './SuperLayout'
@@ -46,6 +46,71 @@ export default function SuperMonitoring() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [connected, setConnected] = useState(false)
   const [error, setError] = useState('')
+  /** Kontrol pengawas: perpanjang waktu atau kirim pesan ke peserta aktif. */
+  const [target, setTarget] = useState<ActiveAttempt | null>(null)
+  const [mode, setMode] = useState<'extend' | 'message' | null>(null)
+  const [minutes, setMinutes] = useState('15')
+  const [messageText, setMessageText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const [toast, setToast] = useState('')
+
+  const openAction = (row: ActiveAttempt, next: 'extend' | 'message') => {
+    setTarget(row)
+    setMode(next)
+    setActionError('')
+    setMinutes('15')
+    setMessageText('')
+  }
+
+  const closeAction = () => {
+    if (busy) return
+    setMode(null)
+    setTarget(null)
+  }
+
+  const submitExtend = async () => {
+    if (!target) return
+    const value = Number(minutes)
+    if (!Number.isInteger(value) || value < 1) {
+      setActionError(t('super.extendMinutes'))
+      return
+    }
+    setBusy(true)
+    setActionError('')
+    try {
+      await api.post(`/api/admin/monitoring/attempts/${target.id}/extend`, { minutes: value })
+      setToast(t('super.extendSuccess', { minutes: value }))
+      setTimeout(() => setToast(''), 4000)
+      setMode(null)
+      setTarget(null)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t('super.actionFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitMessage = async () => {
+    if (!target) return
+    if (!messageText.trim()) {
+      setActionError(t('super.messagePlaceholder'))
+      return
+    }
+    setBusy(true)
+    setActionError('')
+    try {
+      await api.post(`/api/admin/monitoring/attempts/${target.id}/message`, { text: messageText })
+      setToast(t('super.messageSuccess'))
+      setTimeout(() => setToast(''), 4000)
+      setMode(null)
+      setTarget(null)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t('super.actionFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const violationLabel = (type: string): string => {
     const map: Record<string, string> = {
@@ -109,6 +174,11 @@ export default function SuperMonitoring() {
         </span>
       </div>
       {error ? <p className="mt-2 text-xs text-rose-600">{t('super.monitoringLoadError')}</p> : null}
+      {toast ? (
+        <div className="fixed left-1/2 top-6 z-50 -translate-x-1/2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-lg" role="status">
+          {toast}
+        </div>
+      ) : null}
 
       {snapshot ? (
         <>
@@ -134,6 +204,7 @@ export default function SuperMonitoring() {
                       <th>{t('super.lastActive')}</th>
                       <th>{t('super.integrity')}</th>
                       <th>{t('common.status')}</th>
+                      <th>{t('super.proctorControls')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -151,6 +222,16 @@ export default function SuperMonitoring() {
                         <td className="text-xs font-semibold">{row.integrityScore}</td>
                         <td>
                           {row.flagged ? <Badge tone="red">{t('super.flagged')}</Badge> : <Badge tone="green">{t('super.normal')}</Badge>}
+                        </td>
+                        <td>
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button variant="soft" className="px-2 py-1 text-[11px]" onClick={() => openAction(row, 'extend')}>
+                              <PlusCircle size={13} /> {t('super.extendTime')}
+                            </Button>
+                            <Button variant="ghost" className="px-2 py-1 text-[11px]" onClick={() => openAction(row, 'message')}>
+                              <MessageSquare size={13} /> {t('super.sendMessage')}
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -190,6 +271,67 @@ export default function SuperMonitoring() {
       ) : (
         <p className="mt-6 text-sm text-ink-500">{t('super.monitoringLoading')}</p>
       )}
+
+      <Modal
+        open={mode === 'extend'}
+        onClose={closeAction}
+        title={t('super.extendTimeTitle')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={closeAction} disabled={busy}>
+              {t('common.cancel')}
+            </Button>
+            <Button onClick={submitExtend} disabled={busy}>
+              {t('super.extendTime')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs text-ink-500">
+          {target?.userName ?? t('super.participant')} · {target?.examTitle ?? '—'}
+        </p>
+        <label className="mt-4 block text-xs font-semibold text-ink-600">
+          {t('super.extendMinutes')}
+          <Input
+            type="number"
+            min={1}
+            max={120}
+            className="mt-1"
+            value={minutes}
+            onChange={(event) => setMinutes(event.target.value)}
+          />
+        </label>
+        <p className="mt-2 text-[11px] text-ink-400">{t('super.extendHint')}</p>
+        {actionError ? <p className="mt-3 text-xs font-semibold text-rose-600">{actionError}</p> : null}
+      </Modal>
+
+      <Modal
+        open={mode === 'message'}
+        onClose={closeAction}
+        title={t('super.messageTitle')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={closeAction} disabled={busy}>
+              {t('common.cancel')}
+            </Button>
+            <Button onClick={submitMessage} disabled={busy}>
+              {t('super.sendMessage')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs text-ink-500">
+          {target?.userName ?? t('super.participant')} · {target?.examTitle ?? '—'}
+        </p>
+        <Textarea
+          className="mt-4"
+          maxLength={500}
+          placeholder={t('super.messagePlaceholder')}
+          value={messageText}
+          onChange={(event) => setMessageText(event.target.value)}
+        />
+        {actionError ? <p className="mt-3 text-xs font-semibold text-rose-600">{actionError}</p> : null}
+      </Modal>
     </SuperLayout>
   )
 }

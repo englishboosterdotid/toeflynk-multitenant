@@ -3,6 +3,7 @@ import { scoreValue } from '../server/services/analytics'
 import { BACKUP_HEADERS, serializeCsv } from '../server/services/bank-backup'
 import { DEFAULT_CERTIFICATE_TEMPLATE, normalizeCertificateTemplate } from '../server/services/certificate-template'
 import { parseTable, cell } from '../server/lib/csv'
+import { extendedDeadline, normalizeExtendMinutes, normalizeProctorMessage } from '../server/services/proctoring'
 
 describe('analytics scoreValue', () => {
   test('TOEFL/TOEIC memakai total score', () => {
@@ -61,5 +62,31 @@ describe('question bank backup CSV', () => {
     expect(cell(table, table.rows[0], 'id')).toBe('qst_1')
     expect(cell(table, table.rows[0], 'stem')).toBe('He said, "Where is the library?"\nThen he left.')
     expect(cell(table, table.rows[0], 'correct')).toBe('A')
+  })
+})
+
+describe('proctor controls', () => {
+  test('tambahan waktu dibatasi 1–120 menit', () => {
+    expect(normalizeExtendMinutes(15)).toBe(15)
+    expect(normalizeExtendMinutes('30')).toBe(30)
+    expect(normalizeExtendMinutes(0)).toBeNull()
+    expect(normalizeExtendMinutes(-5)).toBeNull()
+    expect(normalizeExtendMinutes(121)).toBeNull()
+    expect(normalizeExtendMinutes('abc')).toBeNull()
+  })
+
+  test('deadline baru dihitung dari deadline lama atau sekarang, mana yang lebih besar', () => {
+    const now = new Date('2026-01-01T10:00:00Z')
+    const future = new Date('2026-01-01T10:20:00Z')
+    expect(extendedDeadline(future, now, 15).toISOString()).toBe('2026-01-01T10:35:00.000Z')
+    const past = new Date('2026-01-01T09:50:00Z')
+    expect(extendedDeadline(past, now, 15).toISOString()).toBe('2026-01-01T10:15:00.000Z')
+  })
+
+  test('pesan pengawas dirapikan dan dibatasi panjangnya', () => {
+    expect(normalizeProctorMessage('  Waktu   tinggal 10\nmenit ')).toBe('Waktu tinggal 10 menit')
+    expect(normalizeProctorMessage('   ')).toBeNull()
+    expect(normalizeProctorMessage('x'.repeat(501))).toBeNull()
+    expect(normalizeProctorMessage(123)).toBeNull()
   })
 })
