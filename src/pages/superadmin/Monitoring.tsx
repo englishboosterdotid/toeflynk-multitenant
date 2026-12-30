@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, AlertTriangle, Clock3, MessageSquare, Pause, Play, PlusCircle, Radio, ShieldAlert } from 'lucide-react'
+import { Activity, AlertTriangle, Clock3, MessageSquare, MonitorSmartphone, Pause, Play, PlusCircle, Radio, ShieldAlert } from 'lucide-react'
 import { Badge, Button, EmptyState, Input, Modal, Stat, Textarea } from '../../components/ui'
 import { api } from '../../lib/api'
 import { locale, useI18n } from '../../lib/i18n'
@@ -15,6 +15,7 @@ interface ActiveAttempt {
   flagged: boolean
   flagReasons: string[]
   integrityScore: number
+  deviceFingerprint: string | null
   tenantName: string | null
   tenantSlug: string | null
   userName: string | null
@@ -50,6 +51,7 @@ interface ProctorHistory {
   messages: { id: string; text: string; at: string }[]
   extensions: { id: string; minutes: number; deadlineAt: string; at: string }[]
   pauses: { id: string; type: 'paused' | 'resumed'; at: string }[]
+  resets: { id: string; at: string }[]
 }
 
 export default function SuperMonitoring() {
@@ -158,6 +160,18 @@ export default function SuperMonitoring() {
     }
   }
 
+  const resetDevice = async (row: ActiveAttempt) => {
+    setPauseBusyId(row.id)
+    try {
+      await api.post(`/api/admin/monitoring/attempts/${row.id}/reset-device`)
+      showToast(t('super.deviceResetSuccess'))
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('super.actionFailed'))
+    } finally {
+      setPauseBusyId(null)
+    }
+  }
+
   const historyBlock = () => {
     const entries = history
       ? [
@@ -177,6 +191,12 @@ export default function SuperMonitoring() {
             id: row.id,
             at: row.at,
             label: row.type === 'paused' ? t('super.historyPaused') : t('super.historyResumed'),
+            detail: '',
+          })),
+          ...(history.resets ?? []).map((row) => ({
+            id: row.id,
+            at: row.at,
+            label: t('super.historyDeviceReset'),
             detail: '',
           })),
         ].sort((a, b) => b.at.localeCompare(a.at))
@@ -222,6 +242,7 @@ export default function SuperMonitoring() {
       started: t('super.vStarted'),
       paused: t('super.vPaused'),
       resumed: t('super.vResumed'),
+      device_reset: t('super.vDeviceReset'),
     }
     return map[type] ?? type
   }
@@ -353,6 +374,16 @@ export default function SuperMonitoring() {
                             <Button variant="ghost" className="px-2 py-1 text-[11px]" onClick={() => openAction(row, 'message')}>
                               <MessageSquare size={13} /> {t('super.sendMessage')}
                             </Button>
+                            {row.deviceFingerprint ? (
+                              <Button
+                                variant="ghost"
+                                className="px-2 py-1 text-[11px]"
+                                disabled={pauseBusyId === row.id}
+                                onClick={() => resetDevice(row)}
+                              >
+                                <MonitorSmartphone size={13} /> {t('super.resetDevice')}
+                              </Button>
+                            ) : null}
                           </div>
                         </td>
                       </tr>

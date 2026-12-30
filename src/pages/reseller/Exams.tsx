@@ -13,6 +13,10 @@ interface ExamSettings {
   blockCopy?: boolean
   blockPaste?: boolean
   blockContextMenu?: boolean
+  maxConcurrent?: number
+  passingScore?: number
+  autoRetake?: boolean
+  lockDevice?: boolean
 }
 
 interface Offering {
@@ -48,6 +52,10 @@ interface EditForm {
   blockCopy: boolean
   blockPaste: boolean
   blockContextMenu: boolean
+  maxConcurrent: string
+  passingScore: string
+  autoRetake: boolean
+  lockDevice: boolean
 }
 
 function toLocalInput(value: string | null | undefined) {
@@ -114,6 +122,10 @@ export default function ResellerExams() {
           blockCopy: editForm.blockCopy,
           blockPaste: editForm.blockPaste,
           blockContextMenu: editForm.blockContextMenu,
+          maxConcurrent: Number(editForm.maxConcurrent) || 0,
+          passingScore: Number(editForm.passingScore) || 0,
+          autoRetake: editForm.autoRetake,
+          lockDevice: editForm.lockDevice,
         },
       })
     },
@@ -139,6 +151,10 @@ export default function ResellerExams() {
       blockCopy: exam.settingsJson?.blockCopy ?? true,
       blockPaste: exam.settingsJson?.blockPaste ?? true,
       blockContextMenu: exam.settingsJson?.blockContextMenu ?? true,
+      maxConcurrent: String(exam.settingsJson?.maxConcurrent ?? 0),
+      passingScore: String(exam.settingsJson?.passingScore ?? 0),
+      autoRetake: exam.settingsJson?.autoRetake ?? false,
+      lockDevice: exam.settingsJson?.lockDevice ?? false,
     })
   }
 
@@ -345,6 +361,44 @@ export default function ResellerExams() {
                 <label className="flex items-center gap-2">
                   <input type="checkbox" checked={editForm.blockContextMenu} onChange={(e) => setEditForm({ ...editForm, blockContextMenu: e.target.checked })} />
                   Blokir klik kanan (context menu)
+                </label>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-ink-100 p-4">
+              <p className="mb-3 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink-500">
+                <CalendarClock size={14} /> Ruang tunggu, KKM & perangkat
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Batas peserta bersamaan" hint="0 = tanpa batas. Bila penuh, peserta masuk ruang tunggu dan dicoba otomatis.">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={10000}
+                    value={editForm.maxConcurrent}
+                    onChange={(e) => setEditForm({ ...editForm, maxConcurrent: e.target.value })}
+                    className="w-28"
+                  />
+                </Field>
+                <Field label="KKM (nilai lulus)" hint="0 = tanpa KKM. IELTS memakai skala band × 10 (mis. 60 = band 6.0).">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={editForm.passingScore}
+                    onChange={(e) => setEditForm({ ...editForm, passingScore: e.target.value })}
+                    className="w-28"
+                  />
+                </Field>
+              </div>
+              <div className="mt-3 space-y-2 text-xs font-medium text-ink-600">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={editForm.autoRetake} onChange={(e) => setEditForm({ ...editForm, autoRetake: e.target.checked })} />
+                  Tawarkan ulangi ujian otomatis saat nilai di bawah KKM (selama kuota tersisa)
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={editForm.lockDevice} onChange={(e) => setEditForm({ ...editForm, lockDevice: e.target.checked })} />
+                  Kunci ujian ke perangkat pertama (pengawas dapat mereset perangkat)
                 </label>
               </div>
             </div>

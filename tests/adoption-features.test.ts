@@ -5,6 +5,7 @@ import { DEFAULT_CERTIFICATE_TEMPLATE, normalizeCertificateTemplate } from '../s
 import { parseTable, cell } from '../server/lib/csv'
 import { extendedDeadline, normalizeExtendMinutes, normalizeProctorMessage, resumedDeadline } from '../server/services/proctoring'
 import { analyzeItemSets, itemAnalysisCsv } from '../server/services/item-analysis'
+import { isBelowPassing, mainScore, resolveExamPolicy } from '../shared/types'
 
 describe('analytics scoreValue', () => {
   test('TOEFL/TOEIC memakai total score', () => {
@@ -166,5 +167,37 @@ describe('item analysis & reliability', () => {
     expect(lines[1]).toContain(',mudah,')
     expect(lines[4]).toContain(',sulit,')
     expect(lines[1]).toContain(',baik')
+  })
+})
+
+describe('exam policy: ruang tunggu, KKM, kunci perangkat', () => {
+  test('nilai default aman (tanpa batas, tanpa KKM, tanpa kunci perangkat)', () => {
+    const policy = resolveExamPolicy(null)
+    expect(policy.maxConcurrent).toBe(0)
+    expect(policy.passingScore).toBe(0)
+    expect(policy.autoRetake).toBe(false)
+    expect(policy.lockDevice).toBe(false)
+  })
+
+  test('nilai dibulatkan dan dijepit ke rentang wajar', () => {
+    const policy = resolveExamPolicy({ maxConcurrent: 99999, passingScore: 500.6, autoRetake: true, lockDevice: true })
+    expect(policy.maxConcurrent).toBe(10_000)
+    expect(policy.passingScore).toBe(501)
+    expect(policy.autoRetake).toBe(true)
+    expect(policy.lockDevice).toBe(true)
+    const low = resolveExamPolicy({ maxConcurrent: -3, passingScore: -10 })
+    expect(low.maxConcurrent).toBe(0)
+    expect(low.passingScore).toBe(0)
+  })
+
+  test('isBelowPassing membandingkan skor utama dengan KKM', () => {
+    expect(isBelowPassing({ totalScore: 450, band: null }, 'toefl_itp', 500)).toBe(true)
+    expect(isBelowPassing({ totalScore: 520, band: null }, 'toefl_itp', 500)).toBe(false)
+    expect(isBelowPassing({ totalScore: null, band: 65 }, 'ielts_academic', 60)).toBe(false)
+    expect(isBelowPassing({ totalScore: null, band: 55 }, 'ielts_academic', 60)).toBe(true)
+    expect(isBelowPassing({ totalScore: null, band: null }, 'toefl_itp', 500)).toBe(false)
+    expect(isBelowPassing({ totalScore: 100, band: null }, 'toefl_itp', 0)).toBe(false)
+    expect(mainScore({ totalScore: 450, band: null }, 'toefl_itp')).toBe(450)
+    expect(mainScore({ totalScore: null, band: 65 }, 'ielts_academic')).toBe(65)
   })
 })

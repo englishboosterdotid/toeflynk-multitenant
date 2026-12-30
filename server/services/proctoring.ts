@@ -178,6 +178,33 @@ export async function setAttemptPaused(
   return { ok: true, paused: false, pausedAt: null, deadlineAt: deadlineAt.toISOString() }
 }
 
+/** Lepas ikatan perangkat attempt (mis. peserta ganti perangkat dengan izin pengawas). */
+export async function resetAttemptDevice(
+  attemptId: string,
+  actorId: string | null,
+): Promise<{ ok: true } | { ok: false; status: 404 | 409; error: string }> {
+  const [attempt] = await db.select().from(attempts).where(eq(attempts.id, attemptId)).limit(1)
+  if (!attempt) return { ok: false, status: 404, error: 'Attempt tidak ditemukan' }
+  if (attempt.status !== 'in_progress') return { ok: false, status: 409, error: 'Ujian sudah tidak berjalan' }
+
+  await db.update(attempts).set({ deviceFingerprint: null }).where(eq(attempts.id, attempt.id))
+  await db.insert(attemptEvents).values({
+    id: newId('aev'),
+    attemptId: attempt.id,
+    type: 'device_reset',
+    payloadJson: { by: actorId, previous: attempt.deviceFingerprint },
+  })
+  await recordAudit({
+    tenantId: attempt.tenantId,
+    actorId,
+    action: 'attempt.reset_device',
+    entity: 'attempt',
+    entityId: attempt.id,
+    before: { deviceFingerprint: attempt.deviceFingerprint },
+  })
+  return { ok: true }
+}
+
 /** Dipoll layar ujian siswa: deadline terbaru + pesan pengawas. */
 export async function listProctorUpdates(attemptId: string) {
   const [attempt] = await db
@@ -193,7 +220,7 @@ export async function listProctorUpdates(attemptId: string) {
     .where(
       and(
         eq(attemptEvents.attemptId, attemptId),
-        inArray(attemptEvents.type, ['proctor_message', 'deadline_extended', 'paused', 'resumed']),
+        inArray(attemptEvents.type, ['proctor_message', 'deadline_extended', 'paused', 'resumed', 'device_reset']),
       ),
     )
     .orderBy(asc(attemptEvents.at))
@@ -224,6 +251,12 @@ export async function listProctorUpdates(attemptId: string) {
       .map((event) => ({
         id: event.id,
         type: event.type as 'paused' | 'resumed',
+        at: event.at.toISOString(),
+      })),
+    resets: events
+      .filter((event) => event.type === 'device_reset')
+      .map((event) => ({
+        id: event.id,
         at: event.at.toISOString(),
       })),
   }

@@ -1,13 +1,21 @@
-import { useQuery } from '@tanstack/react-query'
-import { Award, ChevronLeft, ListChecks, Printer, ShieldAlert } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
-import { Alert, Badge, Spinner, StatusBadge } from '../../components/ui'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { Award, ChevronLeft, ListChecks, Printer, RefreshCw, ShieldAlert } from 'lucide-react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Alert, Badge, Button, Spinner, StatusBadge } from '../../components/ui'
 import { StudentShell } from '../../layouts/StudentShell'
 import { api } from '../../lib/api'
+import { getDeviceFingerprint } from '../../lib/device'
 import { dateTime } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
 
 interface ResultPayload {
+  examId: string
+  kkm: {
+    passingScore: number | null
+    belowKkm: boolean
+    autoRetake: boolean
+    canRetake: boolean
+  }
   attempt: {
     id: string
     status: string
@@ -31,16 +39,32 @@ interface ResultPayload {
 export default function ResultPage() {
   const { slug = '', id = '' } = useParams()
   const { t } = useI18n()
+  const navigate = useNavigate()
 
   const { data, isLoading } = useQuery({
     queryKey: ['result', slug, id],
     queryFn: () => api.get<ResultPayload>(`/api/t/${slug}/student/results/${id}`),
   })
 
+  const retake = useMutation({
+    mutationFn: (examId: string) =>
+      api.post<{ attempt: { id: string } }>(`/api/t/${slug}/student/attempts`, {
+        examId,
+        deviceFingerprint: getDeviceFingerprint(),
+      }),
+    onSuccess: (result) => navigate(`/${slug}/app/ujian/${result.attempt.id}`),
+  })
+
   if (isLoading) return <Spinner label={t('common.loading')} />
   if (!data) return <div className="p-10 text-center text-sm text-ink-500">{t('result.notFound')}</div>
 
   const isIelts = data.attempt.examType === 'ielts_academic'
+  const kkmLabel =
+    data.kkm.passingScore != null
+      ? isIelts
+        ? (data.kkm.passingScore / 10).toFixed(1)
+        : String(data.kkm.passingScore)
+      : null
 
   return (
     <StudentShell slug={slug} title={t('result.title')}>
@@ -80,6 +104,11 @@ export default function ResultPage() {
             <div className="mt-4 flex flex-wrap gap-2">
               <StatusBadge status={data.attempt.status} label={t(`status.${data.attempt.status}`)} />
               {data.attempt.flagged ? <Badge tone="red">{t('student.flagged')}</Badge> : null}
+              {kkmLabel ? (
+                <Badge tone={data.kkm.belowKkm ? 'red' : 'green'}>
+                  KKM {kkmLabel} · {data.kkm.belowKkm ? 'Di bawah KKM' : 'Lulus'}
+                </Badge>
+              ) : null}
             </div>
           </div>
           <div className="space-y-3 px-6 py-5 text-sm">
@@ -117,6 +146,33 @@ export default function ResultPage() {
         <div className="space-y-5">
           {data.attempt.status === 'submitted' ? (
             <Alert tone="warn">{t('result.pending')}</Alert>
+          ) : null}
+
+          {data.kkm.belowKkm && kkmLabel ? (
+            <div className="no-print rounded-2xl border border-amber-200 bg-amber-50 p-4">
+              <p className="text-sm font-bold text-amber-900">Nilai Anda di bawah KKM ({kkmLabel})</p>
+              {data.kkm.canRetake ? (
+                <>
+                  <p className="mt-1 text-xs text-amber-800">
+                    {data.kkm.autoRetake
+                      ? 'Paket Anda masih memiliki kuota percobaan. Anda dapat langsung mengulang ujian.'
+                      : 'Anda masih memiliki kuota percobaan untuk ujian ini.'}
+                  </p>
+                  <Button className="mt-3 px-3 py-1.5 text-xs" disabled={retake.isPending} onClick={() => retake.mutate(data.examId)}>
+                    <RefreshCw size={14} /> {retake.isPending ? t('common.loading') : 'Ulangi ujian'}
+                  </Button>
+                </>
+              ) : (
+                <p className="mt-1 text-xs text-amber-800">
+                  Kuota percobaan Anda sudah habis. Hubungi pengajar untuk menambah paket percobaan.
+                </p>
+              )}
+              {retake.error ? (
+                <p className="mt-2 text-xs font-semibold text-rose-600">
+                  {retake.error instanceof Error ? retake.error.message : 'Gagal memulai ujian ulang'}
+                </p>
+              ) : null}
+            </div>
           ) : null}
 
           <div className="card">

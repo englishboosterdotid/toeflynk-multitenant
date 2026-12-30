@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Alert, Button, Modal, Spinner } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
+import { getDeviceFingerprint } from '../../lib/device'
 import { duration } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
 
@@ -290,6 +291,7 @@ export default function ExamRunner() {
         await api.patch(`/api/t/${slug}/student/attempts/${attempt.id}/answers`, {
           token: attempt.token,
           rev: seq + 1,
+          deviceFingerprint: getDeviceFingerprint(),
           answers: payload,
         })
         retryDelay.current = 2000

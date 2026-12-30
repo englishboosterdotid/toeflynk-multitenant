@@ -1370,6 +1370,10 @@ const examSettingsSchema = z.object({
   blockCopy: z.boolean().optional(),
   blockPaste: z.boolean().optional(),
   blockContextMenu: z.boolean().optional(),
+  maxConcurrent: z.number().int().min(0).max(10_000).optional(),
+  passingScore: z.number().int().min(0).max(1000).optional(),
+  autoRetake: z.boolean().optional(),
+  lockDevice: z.boolean().optional(),
 })
 
 const examScheduleSchema = z.object({

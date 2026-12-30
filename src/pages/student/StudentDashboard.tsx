@@ -21,6 +21,7 @@ import { Alert, Badge, Button, EmptyState, Modal, Spinner, Stat, StatusBadge } f
 import { PaymentInstructions, type PaymentInstructionData } from '../../components/PaymentInstructions'
 import { StudentShell } from '../../layouts/StudentShell'
 import { api, ApiError } from '../../lib/api'
+import { getDeviceFingerprint } from '../../lib/device'
 import { idr, dateOnly, dateTime } from '../../lib/format'
 import { useI18n } from '../../lib/i18n'
 import { embedSnap, loadSnap, usePaymentConfig } from '../../lib/snap'
@@ -93,6 +94,15 @@ interface OrderRow {
 
 type PayState = 'paying' | 'paid' | 'pending' | 'error'
 
+interface WaitingState {
+  examId: string
+  accessToken?: string
+  reason: 'full' | 'not_open'
+  active?: number
+  capacity?: number
+  until: number
+}
+
 const PAID_STATUSES = new Set(['paid', 'fulfilled'])
 
 export default function StudentDashboard() {
@@ -113,6 +123,9 @@ export default function StudentDashboard() {
   const [tokenFor, setTokenFor] = useState<Catalog['entitlements'][number] | null>(null)
   const [tokenInput, setTokenInput] = useState('')
   const [startNotice, setStartNotice] = useState('')
+  const [waiting, setWaiting] = useState<WaitingState | null>(null)
+  const [waitSeconds, setWaitSeconds] = useState(0)
+  const waitingRef = useRef<WaitingState | null>(null)
   const embeddedToken = useRef<string | null>(null)
 
   const tenantInfo = useQuery({
@@ -140,22 +153,80 @@ export default function StudentDashboard() {
 
   const start = useMutation({
     mutationFn: (input: { examId: string; accessToken?: string }) =>
-      api.post<{ attempt: { id: string } }>(`/api/t/${slug}/student/attempts`, input),
+      api.post<{ attempt: { id: string } }>(`/api/t/${slug}/student/attempts`, {
+        ...input,
+        deviceFingerprint: getDeviceFingerprint(),
+      }),
     onSuccess: (data) => {
       setTokenFor(null)
       setTokenInput('')
       setStartNotice('')
+      setWaiting(null)
       queryClient.invalidateQueries({ queryKey: ['catalog', slug] })
       navigate(`/${slug}/app/ujian/${data.attempt.id}`)
     },
+    onError: (err, variables) => {
+      if (!(err instanceof ApiError) || !err.data) return
+      const code = err.data.code
+      if (code === 'waiting_room') {
+        setWaiting({
+          examId: variables.examId,
+          accessToken: variables.accessToken,
+          reason: 'full',
+          active: Number(err.data.active) || 0,
+          capacity: Number(err.data.capacity) || 0,
+          until: Date.now() + (Number(err.data.retryAfterSec) || 10) * 1000,
+        })
+      } else if (code === 'not_open' && err.data.opensAt) {
+        setWaiting({
+          examId: variables.examId,
+          accessToken: variables.accessToken,
+          reason: 'not_open',
+          until: new Date(err.data.opensAt).getTime(),
+        })
+      }
+    },
   })
+
+  const startRef = useRef(start)
+  useEffect(() => {
+    startRef.current = start
+  })
+  useEffect(() => {
+    waitingRef.current = waiting
+  }, [waiting])
+
+  // Ruang tunggu: hitung mundur dan coba masuk lagi otomatis.
+  useEffect(() => {
+    if (!waiting) return
+    const tick = () => {
+      const current = waitingRef.current
+      if (!current) return
+      const left = Math.max(0, Math.ceil((current.until - Date.now()) / 1000))
+      setWaitSeconds(left)
+      if (left > 0 || startRef.current.isPending) return
+      if (current.reason === 'full') {
+        setWaiting({ ...current, until: Date.now() + 10_000 })
+      } else {
+        setWaiting(null)
+      }
+      startRef.current.mutate({
+        examId: current.examId,
+        accessToken: current.accessToken,
+      })
+    }
+    tick()
+    const timer = setInterval(tick, 500)
+    return () => clearInterval(timer)
+  }, [Boolean(waiting)])
 
   const beginExam = (ent: Catalog['entitlements'][number]) => {
     const now = Date.now()
     setStartNotice('')
+    setWaiting(null)
     start.reset()
     if (ent.scheduleStart && now < new Date(ent.scheduleStart).getTime()) {
-      setStartNotice(`Ujian belum dibuka. Jadwal mulai ${dateTime(ent.scheduleStart)}.`)
+      setWaiting({ examId: ent.examId, reason: 'not_open', until: new Date(ent.scheduleStart).getTime() })
       return
     }
     if (ent.scheduleEnd && now > new Date(ent.scheduleEnd).getTime()) {
@@ -374,7 +445,31 @@ export default function StudentDashboard() {
           <Alert tone="warn">{startNotice}</Alert>
         </div>
       ) : null}
-      {start.error ? (
+      {waiting ? (
+        <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-5">
+          <p className="flex items-center gap-2 text-sm font-bold text-amber-900">
+            <Clock size={16} />
+            {waiting.reason === 'full' ? 'Ruang ujian sedang penuh' : 'Ujian belum dibuka'}
+          </p>
+          <p className="mt-1 text-xs text-amber-800">
+            {waiting.reason === 'full'
+              ? `Peserta yang sedang mengerjakan: ${waiting.active ?? '-'} dari ${waiting.capacity ?? '-'}. Anda berada di ruang tunggu dan akan dicoba masuk otomatis.`
+              : 'Halaman akan otomatis mencoba masuk saat jadwal ujian tiba.'}
+          </p>
+          <p className="mt-3 font-mono text-2xl font-bold text-amber-900">{waitSeconds} dtk</p>
+          <Button
+            variant="ghost"
+            className="mt-2 px-3 py-1.5 text-xs"
+            onClick={() => {
+              setWaiting(null)
+              start.reset()
+            }}
+          >
+            Batalkan antrean
+          </Button>
+        </div>
+      ) : null}
+      {start.error && !waiting ? (
         <div className="mt-4">
           <Alert tone="error">{start.error instanceof ApiError ? start.error.message : 'Gagal memulai ujian'}</Alert>
         </div>

@@ -57,7 +57,16 @@ describe('kebijakan anti-cheat per ujian', () => {
       { maxViolations: 3, blockCopy: false, blockContextMenu: false },
       { maxViolations: 9 },
     )
-    expect(policy).toEqual({ maxViolations: 3, blockCopy: false, blockPaste: true, blockContextMenu: false })
+    expect(policy).toEqual({
+      maxViolations: 3,
+      blockCopy: false,
+      blockPaste: true,
+      blockContextMenu: false,
+      maxConcurrent: 0,
+      passingScore: 0,
+      autoRetake: false,
+      lockDevice: false,
+    })
     expect(resolveExamPolicy({ maxViolations: 0 }, null).maxViolations).toBe(1)
     expect(resolveExamPolicy({ maxViolations: 99 }, null).maxViolations).toBe(20)
   })

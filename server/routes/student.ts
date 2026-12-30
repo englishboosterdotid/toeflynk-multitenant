@@ -53,7 +53,7 @@ import { listProctorUpdates } from '../services/proctoring'
 import { redeemVoucher } from '../services/vouchers'
 import { checkExamAccess } from '../services/exam-access'
 import { triggerWebhooks } from '../services/webhooks-out'
-import { VIOLATION_LABEL, isMajorViolation, resolveExamPolicy } from '../../shared/types'
+import { VIOLATION_LABEL, isBelowPassing, isMajorViolation, resolveExamPolicy } from '../../shared/types'
 
 export const studentRoutes = new Hono<AppEnv>()
 
@@ -363,7 +363,38 @@ studentRoutes.post('/attempts', async (c) => {
 
   const now = new Date()
   const access = checkExamAccess(exam, { now, accessToken: body.accessToken })
-  if (!access.ok) return c.json({ error: access.error, code: access.code }, 403)
+  if (!access.ok) {
+    const extra = access.code === 'not_open' && exam.scheduleStart ? { opensAt: exam.scheduleStart.toISOString() } : {}
+    return c.json({ error: access.error, code: access.code, ...extra }, 403)
+  }
+  const policy = resolveExamPolicy(exam.settingsJson)
+
+  // Ruang tunggu: batasi jumlah peserta yang mengerjakan ujian ini bersamaan.
+  if (policy.maxConcurrent > 0) {
+    const [activeRow] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(attempts)
+      .where(
+        and(
+          eq(attempts.tenantId, tenant.id),
+          eq(attempts.examId, exam.id),
+          eq(attempts.status, 'in_progress'),
+        ),
+      )
+    const activeCount = activeRow?.n ?? 0
+    if (activeCount >= policy.maxConcurrent) {
+      return c.json(
+        {
+          error: 'Ruang ujian sedang penuh. Anda berada di ruang tunggu dan akan dicoba lagi otomatis.',
+          code: 'waiting_room',
+          active: activeCount,
+          capacity: policy.maxConcurrent,
+          retryAfterSec: 10,
+        },
+        429,
+      )
+    }
+  }
 
   // Ujian yang ditugaskan ke kelas tertentu hanya boleh dikerjakan anggota kelas itu.
   const restrictions = await db
@@ -526,6 +557,7 @@ studentRoutes.patch('/attempts/:id/answers', async (c) => {
     .object({
       token: z.string().min(6),
       rev: z.number().int().nonnegative().default(1),
+      deviceFingerprint: z.string().max(120).optional(),
       answers: z
         .array(
           z.object({
@@ -541,6 +573,31 @@ studentRoutes.patch('/attempts/:id/answers', async (c) => {
 
   if (body.token !== attempt.attemptToken) return c.json({ error: 'Sesi ujian tidak valid' }, 409)
   if (attempt.pausedAt) return c.json({ error: 'Ujian sedang dijeda oleh pengawas', paused: true }, 423)
+
+  // Kunci perangkat: bila kebijakan ujian mengaktifkan lockDevice, attempt hanya
+  // menerima jawaban dari perangkat yang sama (atau yang terakhir direset pengawas).
+  const [examRow] = await db
+    .select({ settingsJson: exams.settingsJson })
+    .from(exams)
+    .where(eq(exams.id, attempt.examId))
+    .limit(1)
+  const devicePolicy = resolveExamPolicy(examRow?.settingsJson)
+  if (devicePolicy.lockDevice) {
+    const fingerprint = body.deviceFingerprint?.trim() || null
+    if (attempt.deviceFingerprint && fingerprint !== attempt.deviceFingerprint) {
+      return c.json(
+        {
+          error: 'Ujian ini terikat pada perangkat lain. Minta pengawas mereset perangkat untuk melanjutkan.',
+          code: 'device_mismatch',
+        },
+        409,
+      )
+    }
+    if (!attempt.deviceFingerprint && fingerprint) {
+      await db.update(attempts).set({ deviceFingerprint: fingerprint }).where(eq(attempts.id, attempt.id))
+    }
+  }
+
   if (Date.now() > attempt.deadlineAt.getTime() + GRACE_MS) {
     await finalizeAttempt(attempt.id)
     return c.json({ error: 'Waktu ujian habis', autoSubmitted: true }, 409)
@@ -1375,7 +1432,29 @@ async function resultPayload(attemptId: string) {
     .where(eq(attemptViolations.attemptId, attemptId))
     .orderBy(asc(attemptViolations.at))
 
+  const policy = resolveExamPolicy(row.exam.settingsJson)
+  const [retakeQuota] = await db
+    .select({ id: entitlements.id })
+    .from(entitlements)
+    .where(
+      and(
+        eq(entitlements.userId, row.attempt.userId),
+        eq(entitlements.examId, row.attempt.examId),
+        eq(entitlements.status, 'active'),
+        gt(entitlements.expiresAt, new Date()),
+        sql`${entitlements.attemptsUsed} < ${entitlements.attemptsTotal}`,
+      ),
+    )
+    .limit(1)
+
   return {
+    examId: row.exam.id,
+    kkm: {
+      passingScore: policy.passingScore > 0 ? policy.passingScore : null,
+      belowKkm: isBelowPassing(row.attempt, row.exam.examType, policy.passingScore),
+      autoRetake: policy.autoRetake,
+      canRetake: Boolean(retakeQuota),
+    },
     attempt: {
       id: row.attempt.id,
       status: row.attempt.status,

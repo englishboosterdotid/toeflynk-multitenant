@@ -1,8 +1,10 @@
 export class ApiError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  data: any
+  constructor(message: string, status: number, data?: any) {
     super(message)
     this.status = status
+    this.data = data
   }
 }
 
@@ -16,7 +18,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (!res.ok) {
     const message = typeof data === 'object' && data?.error ? data.error : `Permintaan gagal (${res.status})`
-    throw new ApiError(message, res.status)
+    throw new ApiError(message, res.status, typeof data === 'object' ? data : undefined)
   }
   return data as T
 }

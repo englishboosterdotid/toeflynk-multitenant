@@ -158,6 +158,14 @@ export interface ExamSettings {
   blockCopy?: boolean
   blockPaste?: boolean
   blockContextMenu?: boolean
+  /** Batas peserta bersamaan untuk ujian ini (0/kosong = tanpa batas). */
+  maxConcurrent?: number
+  /** Nilai minimal lulus (KKM) pada skala skor utama ujian. */
+  passingScore?: number
+  /** Tampilkan ajakan mengulang saat nilai di bawah KKM (selama kuota tersisa). */
+  autoRetake?: boolean
+  /** Kunci attempt ke perangkat pertama yang dipakai peserta. */
+  lockDevice?: boolean
 }
 
 export interface ExamPolicy {
@@ -165,6 +173,10 @@ export interface ExamPolicy {
   blockCopy: boolean
   blockPaste: boolean
   blockContextMenu: boolean
+  maxConcurrent: number
+  passingScore: number
+  autoRetake: boolean
+  lockDevice: boolean
 }
 
 export const DEFAULT_EXAM_POLICY: ExamPolicy = {
@@ -172,6 +184,10 @@ export const DEFAULT_EXAM_POLICY: ExamPolicy = {
   blockCopy: true,
   blockPaste: true,
   blockContextMenu: true,
+  maxConcurrent: 0,
+  passingScore: 0,
+  autoRetake: false,
+  lockDevice: false,
 }
 
 /**
@@ -188,10 +204,33 @@ export function resolveExamPolicy(
   const clamped = Number.isFinite(numeric)
     ? Math.min(20, Math.max(1, Math.round(numeric)))
     : DEFAULT_EXAM_POLICY.maxViolations
+  const concurrent = Number(raw.maxConcurrent ?? 0)
+  const passing = Number(raw.passingScore ?? 0)
   return {
     maxViolations: clamped,
     blockCopy: raw.blockCopy ?? DEFAULT_EXAM_POLICY.blockCopy,
     blockPaste: raw.blockPaste ?? DEFAULT_EXAM_POLICY.blockPaste,
     blockContextMenu: raw.blockContextMenu ?? DEFAULT_EXAM_POLICY.blockContextMenu,
+    maxConcurrent: Number.isFinite(concurrent) ? Math.min(10_000, Math.max(0, Math.round(concurrent))) : 0,
+    passingScore: Number.isFinite(passing) ? Math.min(1000, Math.max(0, Math.round(passing))) : 0,
+    autoRetake: raw.autoRetake ?? DEFAULT_EXAM_POLICY.autoRetake,
+    lockDevice: raw.lockDevice ?? DEFAULT_EXAM_POLICY.lockDevice,
   }
+}
+
+/** Nilai skor utama ujian: TOEFL/TOEIC memakai totalScore, IELTS memakai band (skala 10x). */
+export function mainScore(attempt: { totalScore: number | null; band: number | null }, examType: string) {
+  return examType === 'ielts_academic' ? (attempt.band ?? attempt.totalScore) : (attempt.totalScore ?? attempt.band)
+}
+
+/** Apakah hasil attempt berada di bawah KKM (passingScore). */
+export function isBelowPassing(
+  attempt: { totalScore: number | null; band: number | null },
+  examType: string,
+  passingScore: number | null | undefined,
+): boolean {
+  if (!passingScore || passingScore <= 0) return false
+  const score = mainScore(attempt, examType)
+  if (score == null || !Number.isFinite(score)) return false
+  return score < passingScore
 }

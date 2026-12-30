@@ -19,6 +19,7 @@ export async function monitoringSnapshot() {
       flagged: attempts.flagged,
       flagReasons: attempts.flagReasons,
       integrityScore: attempts.integrityScore,
+      deviceFingerprint: attempts.deviceFingerprint,
       tenantName: tenants.name,
       tenantSlug: tenants.slug,
       userName: users.name,
