@@ -39,6 +39,31 @@ interface AnalyticsData {
   exams: ExamRow[]
 }
 
+interface ItemAnalysisData {
+  exam: { id: string; title: string; examType: string }
+  generatedAt: string
+  items: {
+    questionId: string
+    position: number
+    type: string
+    stem: string
+    maxPoints: number
+    responses: number
+    meanScore: number
+    difficulty: number | null
+    discrimination: number | null
+  }[]
+  reliability: {
+    coefficient: 'kr20' | 'cronbach' | null
+    value: number | null
+    n: number
+    k: number
+    meanTotal: number
+    sdTotal: number
+  }
+  summary: { attempts: number; items: number; meanTotal: number; sdTotal: number; needsMoreData: boolean }
+}
+
 const skillLabel: Record<string, string> = {
   listening: 'Listening',
   structure: 'Structure',
@@ -58,6 +83,58 @@ export default function ResellerAnalytics() {
     queryFn: () =>
       api.get<AnalyticsData>(`/api/t/${slug}/admin/analytics${examId ? `?examId=${examId}` : ''}`),
   })
+
+  const { data: itemData, isLoading: itemLoading } = useQuery({
+    queryKey: ['reseller-item-analysis', slug, examId],
+    queryFn: () => api.get<ItemAnalysisData>(`/api/t/${slug}/admin/analytics/items?examId=${examId}`),
+    enabled: Boolean(examId),
+  })
+
+  const difficultyTone = (p: number | null): 'red' | 'amber' | 'green' | 'blue' => {
+    if (p == null) return 'blue'
+    if (p < 0.3) return 'red'
+    if (p > 0.7) return 'green'
+    return 'amber'
+  }
+  const difficultyLabel = (p: number | null) =>
+    p == null
+      ? '—'
+      : p < 0.3
+        ? tr('Sulit', 'Hard')
+        : p > 0.7
+          ? tr('Mudah', 'Easy')
+          : tr('Sedang', 'Moderate')
+  const discriminationTone = (d: number | null): 'red' | 'amber' | 'green' | 'blue' => {
+    if (d == null) return 'blue'
+    if (d >= 0.4) return 'green'
+    if (d >= 0.2) return 'amber'
+    return 'red'
+  }
+  const discriminationLabel = (d: number | null) =>
+    d == null
+      ? '—'
+      : d >= 0.4
+        ? tr('Baik', 'Good')
+        : d >= 0.2
+          ? tr('Cukup', 'Fair')
+          : d < 0
+            ? tr('Perlu revisi', 'Needs revision')
+            : tr('Lemah', 'Weak')
+  const reliabilityLabel = (value: number | null) =>
+    value == null
+      ? '—'
+      : value >= 0.8
+        ? tr('Sangat baik', 'Excellent')
+        : value >= 0.7
+          ? tr('Baik', 'Good')
+          : value >= 0.6
+            ? tr('Cukup', 'Acceptable')
+            : tr('Rendah', 'Low')
+  const reliabilityTone = (value: number): 'red' | 'amber' | 'green' => {
+    if (value >= 0.7) return 'green'
+    if (value >= 0.6) return 'amber'
+    return 'red'
+  }
 
   if (isLoading) return <Spinner label={t('common.loading')} />
   if (!data) return <EmptyState title={tr('Analitik belum tersedia', 'Analytics not available yet')} />
@@ -213,6 +290,122 @@ export default function ResellerAnalytics() {
           </div>
         </div>
       </div>
+
+      {examId ? (
+        <div className="card mt-5 p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-ink-900">{tr('Analisis butir soal & reliabilitas', 'Item analysis & reliability')}</h2>
+              <p className="mt-0.5 text-xs text-ink-500">
+                {tr(
+                  'Tingkat kesukaran (p), daya beda (D), dan konsistensi internal ujian.',
+                  'Difficulty (p), discrimination (D), and internal consistency of the exam.',
+                )}
+              </p>
+            </div>
+            {itemData && !itemLoading ? (
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-400">
+                    {itemData.reliability.coefficient === 'kr20'
+                      ? 'KR-20'
+                      : itemData.reliability.coefficient === 'cronbach'
+                        ? tr('Alpha Cronbach', 'Cronbach’s α')
+                        : tr('Reliabilitas', 'Reliability')}
+                  </p>
+                  <p className="mt-0.5 flex items-center gap-2">
+                    <span className="font-mono text-lg font-bold text-ink-900">
+                      {itemData.reliability.value != null ? itemData.reliability.value.toFixed(3) : '—'}
+                    </span>
+                    {itemData.reliability.value != null ? (
+                      <Badge tone={reliabilityTone(itemData.reliability.value)}>
+                        {reliabilityLabel(itemData.reliability.value)}
+                      </Badge>
+                    ) : null}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-400">{tr('Peserta dinilai', 'Graded students')}</p>
+                  <p className="mt-0.5 font-mono text-lg font-bold text-ink-900">{itemData.summary.attempts}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-400">{tr('Butir', 'Items')}</p>
+                  <p className="mt-0.5 font-mono text-lg font-bold text-ink-900">{itemData.summary.items}</p>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {itemLoading ? (
+            <p className="mt-5 text-sm text-ink-500">{t('common.loading')}</p>
+          ) : itemData ? (
+            <>
+              {itemData.summary.needsMoreData ? (
+                <div className="mt-4 rounded-xl bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800">
+                  {tr(
+                    'Data masih sedikit (disarankan minimal 10 peserta dan 2 butir). Angka reliabilitas dan daya beda bisa berubah.',
+                    'Data is still limited (at least 10 students and 2 items recommended). Reliability and discrimination figures may change.',
+                  )}
+                </div>
+              ) : null}
+              {itemData.items.length === 0 ? (
+                <p className="mt-5 text-sm text-ink-500">
+                  {tr('Belum ada jawaban terberi untuk ujian ini.', 'No graded answers for this exam yet.')}
+                </p>
+              ) : (
+                <div className="table-wrap mt-4">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>{tr('Butir soal', 'Question')}</th>
+                        <th>{tr('Tipe', 'Type')}</th>
+                        <th>{tr('Kesukaran (p)', 'Difficulty (p)')}</th>
+                        <th>{tr('Daya beda (D)', 'Discrimination (D)')}</th>
+                        <th>{tr('Rata-rata', 'Mean')}</th>
+                        <th>{tr('Sampel', 'Responses')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {itemData.items.map((item, index) => (
+                        <tr key={item.questionId}>
+                          <td className="font-bold text-ink-500">{index + 1}</td>
+                          <td className="max-w-md">
+                            <span className="block truncate text-xs font-semibold" title={item.stem}>
+                              {item.stem ? item.stem.slice(0, 110) : item.questionId}
+                            </span>
+                          </td>
+                          <td className="text-xs uppercase text-ink-500">{item.type}</td>
+                          <td className="whitespace-nowrap">
+                            <span className="font-mono text-xs font-bold">
+                              {item.difficulty != null ? item.difficulty.toFixed(2) : '—'}
+                            </span>{' '}
+                            <Badge tone={difficultyTone(item.difficulty)}>{difficultyLabel(item.difficulty)}</Badge>
+                          </td>
+                          <td className="whitespace-nowrap">
+                            <span className="font-mono text-xs font-bold">
+                              {item.discrimination != null ? item.discrimination.toFixed(2) : '—'}
+                            </span>{' '}
+                            {item.discrimination != null ? (
+                              <Badge tone={discriminationTone(item.discrimination)}>
+                                {discriminationLabel(item.discrimination)}
+                              </Badge>
+                            ) : null}
+                          </td>
+                          <td className="font-mono text-xs">{item.meanScore.toFixed(2)}</td>
+                          <td className="font-mono text-xs text-ink-500">{item.responses}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="mt-5 text-sm text-ink-500">{tr('Analisis butir belum tersedia.', 'Item analysis is not available yet.')}</p>
+          )}
+        </div>
+      ) : null}
     </ResellerLayout>
   )
 }

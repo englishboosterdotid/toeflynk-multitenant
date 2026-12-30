@@ -4,6 +4,7 @@ import { BACKUP_HEADERS, serializeCsv } from '../server/services/bank-backup'
 import { DEFAULT_CERTIFICATE_TEMPLATE, normalizeCertificateTemplate } from '../server/services/certificate-template'
 import { parseTable, cell } from '../server/lib/csv'
 import { extendedDeadline, normalizeExtendMinutes, normalizeProctorMessage } from '../server/services/proctoring'
+import { analyzeItemSets } from '../server/services/item-analysis'
 
 describe('analytics scoreValue', () => {
   test('TOEFL/TOEIC memakai total score', () => {
@@ -88,5 +89,58 @@ describe('proctor controls', () => {
     expect(normalizeProctorMessage('   ')).toBeNull()
     expect(normalizeProctorMessage('x'.repeat(501))).toBeNull()
     expect(normalizeProctorMessage(123)).toBeNull()
+  })
+})
+
+describe('item analysis & reliability', () => {
+  const dichotomous = [
+    { attemptId: 'a', items: [{ questionId: 'q1', score: 1, maxPoints: 1 }, { questionId: 'q2', score: 1, maxPoints: 1 }, { questionId: 'q3', score: 1, maxPoints: 1 }, { questionId: 'q4', score: 1, maxPoints: 1 }] },
+    { attemptId: 'b', items: [{ questionId: 'q1', score: 1, maxPoints: 1 }, { questionId: 'q2', score: 1, maxPoints: 1 }, { questionId: 'q3', score: 1, maxPoints: 1 }, { questionId: 'q4', score: 0, maxPoints: 1 }] },
+    { attemptId: 'c', items: [{ questionId: 'q1', score: 1, maxPoints: 1 }, { questionId: 'q2', score: 0, maxPoints: 1 }, { questionId: 'q3', score: 0, maxPoints: 1 }, { questionId: 'q4', score: 0, maxPoints: 1 }] },
+    { attemptId: 'd', items: [{ questionId: 'q1', score: 0, maxPoints: 1 }, { questionId: 'q2', score: 0, maxPoints: 1 }, { questionId: 'q3', score: 0, maxPoints: 1 }, { questionId: 'q4', score: 0, maxPoints: 1 }] },
+  ]
+
+  test('KR-20 untuk butir dikotomi beserta tingkat kesukaran dan daya beda', () => {
+    const result = analyzeItemSets(dichotomous)
+    expect(result.items).toHaveLength(4)
+    expect(result.items.map((item) => item.difficulty)).toEqual([0.75, 0.5, 0.5, 0.25])
+    expect(result.items.every((item) => item.discrimination === 1)).toBe(true)
+    expect(result.reliability.coefficient).toBe('kr20')
+    expect(result.reliability.value).toBeCloseTo(0.983, 3)
+    expect(result.reliability.k).toBe(4)
+    expect(result.reliability.n).toBe(4)
+  })
+
+  test('Cronbach alpha untuk butir berpoin lebih dari satu', () => {
+    const polytomous = [
+      { attemptId: 'a', items: [{ questionId: 'a', score: 2, maxPoints: 2 }, { questionId: 'b', score: 2, maxPoints: 2 }] },
+      { attemptId: 'b', items: [{ questionId: 'a', score: 2, maxPoints: 2 }, { questionId: 'b', score: 1, maxPoints: 2 }] },
+      { attemptId: 'c', items: [{ questionId: 'a', score: 1, maxPoints: 2 }, { questionId: 'b', score: 1, maxPoints: 2 }] },
+      { attemptId: 'd', items: [{ questionId: 'a', score: 0, maxPoints: 2 }, { questionId: 'b', score: 1, maxPoints: 2 }] },
+    ]
+    const result = analyzeItemSets(polytomous)
+    expect(result.reliability.coefficient).toBe('cronbach')
+    expect(result.reliability.value).toBeCloseTo(0.6, 3)
+    expect(result.items[0].difficulty).toBeCloseTo(0.625, 3)
+    expect(result.items[0].meanScore).toBeCloseTo(1.25, 2)
+  })
+
+  test('data sedikit: reliabilitas null dan needsMoreData aktif', () => {
+    const result = analyzeItemSets([
+      { attemptId: 'a', items: [{ questionId: 'q1', score: 1, maxPoints: 1 }] },
+    ])
+    expect(result.reliability.value).toBeNull()
+    expect(result.reliability.coefficient).toBeNull()
+    expect(result.items[0].discrimination).toBeNull()
+    expect(result.summary.needsMoreData).toBe(true)
+  })
+
+  test('skor di luar batas dijepit ke 0..maxPoints', () => {
+    const result = analyzeItemSets([
+      { attemptId: 'a', items: [{ questionId: 'q1', score: 9, maxPoints: 1 }] },
+      { attemptId: 'b', items: [{ questionId: 'q1', score: -3, maxPoints: 1 }] },
+    ])
+    expect(result.items[0].difficulty).toBe(0.5)
+    expect(result.items[0].meanScore).toBe(0.5)
   })
 })

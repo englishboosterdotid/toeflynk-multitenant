@@ -8,6 +8,11 @@ Skrip verifikasi lokal (API + browser) dan screenshot hasil pengujian. Folder in
 - `verify-p1.ts` … `verify-p6.ts`, `verify-super-i18n.mjs`, dll. — skrip verifikasi
   per batch fitur. Sebagian besar butuh server lokal di `http://127.0.0.1:3000`
   dan database hasil `bun run db:seed`.
+- `verify-offline-queue.mjs` — antrean jawaban offline ExamRunner (draft lokal,
+  retry saat online).
+- `verify-proctor.mjs` — kontrol pengawas: perpanjang waktu & pesan ke peserta.
+- `verify-item-analysis.mjs` — analisis butir soal & reliabilitas di halaman analitik.
+- `load-test.ts` — seed data besar dan ukur waktu respons endpoint utama.
 - `shots/` — screenshot hasil verifikasi browser.
 - `debug-push-ui.mjs` — utilitas debug Web Push (memakai profil Chrome persisten).
 
