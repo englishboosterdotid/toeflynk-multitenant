@@ -11,7 +11,10 @@ Skrip verifikasi lokal (API + browser) dan screenshot hasil pengujian. Folder in
 - `verify-offline-queue.mjs` — antrean jawaban offline ExamRunner (draft lokal,
   retry saat online).
 - `verify-proctor.mjs` — kontrol pengawas: perpanjang waktu & pesan ke peserta.
+- `verify-proctor-ui.mjs` — preset tambah waktu, riwayat aksi pengawas, label event di feed monitoring.
+- `verify-pause.mjs` — jeda/lanjutkan ujian (jam berhenti, layar siswa terkunci, jawaban ditolak 423).
 - `verify-item-analysis.mjs` — analisis butir soal & reliabilitas di halaman analitik.
+- `verify-exam-docs.mjs` — dokumen administrasi ujian (kartu ujian, daftar hadir, berita acara) + cetak PDF.
 - `load-test.ts` — seed data besar dan ukur waktu respons endpoint utama.
 - `shots/` — screenshot hasil verifikasi browser.
 - `debug-push-ui.mjs` — utilitas debug Web Push (memakai profil Chrome persisten).
