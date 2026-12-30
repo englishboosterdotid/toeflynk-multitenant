@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Activity, AlertTriangle, BarChart3, Trophy } from 'lucide-react'
+import { Activity, AlertTriangle, BarChart3, Download, Trophy } from 'lucide-react'
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Badge, EmptyState, Select, Spinner, Stat } from '../../components/ui'
@@ -77,6 +77,7 @@ export default function ResellerAnalytics() {
   const { t } = useI18n()
   const tr = useTr()
   const [examId, setExamId] = useState('')
+  const [ignoreFlagged, setIgnoreFlagged] = useState(false)
 
   const { data, isLoading } = useQuery({
     queryKey: ['reseller-analytics', slug, examId],
@@ -85,8 +86,11 @@ export default function ResellerAnalytics() {
   })
 
   const { data: itemData, isLoading: itemLoading } = useQuery({
-    queryKey: ['reseller-item-analysis', slug, examId],
-    queryFn: () => api.get<ItemAnalysisData>(`/api/t/${slug}/admin/analytics/items?examId=${examId}`),
+    queryKey: ['reseller-item-analysis', slug, examId, ignoreFlagged],
+    queryFn: () =>
+      api.get<ItemAnalysisData>(
+        `/api/t/${slug}/admin/analytics/items?examId=${examId}${ignoreFlagged ? '&ignoreFlagged=1' : ''}`,
+      ),
     enabled: Boolean(examId),
   })
 
@@ -335,6 +339,26 @@ export default function ResellerAnalytics() {
               </div>
             ) : null}
           </div>
+
+          {examId ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-xs font-semibold text-ink-600">
+                <input
+                  type="checkbox"
+                  checked={ignoreFlagged}
+                  onChange={(event) => setIgnoreFlagged(event.target.checked)}
+                />
+                {tr('Abaikan attempt flagged', 'Ignore flagged attempts')}
+              </label>
+              <a
+                href={`/api/t/${slug}/admin/analytics/items/export?examId=${examId}${ignoreFlagged ? '&ignoreFlagged=1' : ''}`}
+                className="btn-ghost px-3 py-1.5 text-xs"
+                download
+              >
+                <Download size={14} /> {tr('Ekspor CSV', 'Export CSV')}
+              </a>
+            </div>
+          ) : null}
 
           {itemLoading ? (
             <p className="mt-5 text-sm text-ink-500">{t('common.loading')}</p>

@@ -8,6 +8,7 @@
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { db } from '../db/client'
 import { answers, attemptItems, attempts, exams, questionBank } from '../db/schema'
+import { serializeCsv } from './bank-backup'
 
 export interface StudentItemSet {
   attemptId: string
@@ -185,13 +186,24 @@ export function analyzeItemSets(sets: StudentItemSet[]): ItemAnalysisResult {
 }
 
 /** Ambil jawaban terberi untuk satu ujian tenant lalu jalankan analisis butir. */
-export async function examItemAnalysis(tenantId: string, examId: string) {
+export async function examItemAnalysis(
+  tenantId: string,
+  examId: string,
+  opts: { ignoreFlagged?: boolean } = {},
+) {
   const [exam] = await db
     .select({ id: exams.id, title: exams.title, examType: exams.examType })
     .from(exams)
     .where(and(eq(exams.id, examId), eq(exams.tenantId, tenantId)))
     .limit(1)
   if (!exam) return null
+
+  const conditions = [
+    eq(attempts.tenantId, tenantId),
+    eq(attempts.examId, examId),
+    inArray(attempts.status, ['graded', 'submitted']),
+  ]
+  if (opts.ignoreFlagged) conditions.push(eq(attempts.flagged, false))
 
   const rows = await db
     .select({
@@ -208,13 +220,7 @@ export async function examItemAnalysis(tenantId: string, examId: string) {
     .innerJoin(attempts, eq(attempts.id, answers.attemptId))
     .innerJoin(attemptItems, eq(attemptItems.id, answers.attemptItemId))
     .leftJoin(questionBank, eq(questionBank.id, answers.questionId))
-    .where(
-      and(
-        eq(attempts.tenantId, tenantId),
-        eq(attempts.examId, examId),
-        inArray(attempts.status, ['graded', 'submitted']),
-      ),
-    )
+    .where(and(...conditions))
     .orderBy(asc(attemptItems.position))
     .limit(20_000)
 
@@ -259,4 +265,39 @@ export async function examItemAnalysis(tenantId: string, examId: string) {
     reliability: analysis.reliability,
     summary: analysis.summary,
   }
+}
+
+const difficultyBand = (p: number | null) => (p == null ? '' : p < 0.3 ? 'sulit' : p > 0.7 ? 'mudah' : 'sedang')
+const discriminationBand = (d: number | null) =>
+  d == null ? '' : d >= 0.4 ? 'baik' : d >= 0.2 ? 'cukup' : d < 0 ? 'perlu revisi' : 'lemah'
+
+/** CSV analisis butir untuk diunduh pengajar. */
+export function itemAnalysisCsv(result: NonNullable<Awaited<ReturnType<typeof examItemAnalysis>>>) {
+  const headers = [
+    'no',
+    'question_id',
+    'type',
+    'stem',
+    'responses',
+    'mean_score',
+    'max_points',
+    'difficulty',
+    'difficulty_label',
+    'discrimination',
+    'discrimination_label',
+  ]
+  const rows = result.items.map((item, index) => [
+    index + 1,
+    item.questionId,
+    item.type,
+    item.stem,
+    item.responses,
+    item.meanScore,
+    item.maxPoints,
+    item.difficulty ?? '',
+    difficultyBand(item.difficulty),
+    item.discrimination ?? '',
+    discriminationBand(item.discrimination),
+  ])
+  return serializeCsv(headers, rows)
 }

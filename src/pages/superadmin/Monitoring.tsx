@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, Clock3, MessageSquare, PlusCircle, Radio, ShieldAlert } from 'lucide-react'
 import { Badge, Button, EmptyState, Input, Modal, Stat, Textarea } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -41,6 +41,13 @@ interface Snapshot {
   stats: { active: number; flagged: number; stale: number; violations24h: number }
 }
 
+interface ProctorHistory {
+  status: string
+  deadlineAt: string
+  messages: { id: string; text: string; at: string }[]
+  extensions: { id: string; minutes: number; deadlineAt: string; at: string }[]
+}
+
 export default function SuperMonitoring() {
   const { t, lang } = useI18n()
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
@@ -54,6 +61,22 @@ export default function SuperMonitoring() {
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
   const [toast, setToast] = useState('')
+  const [history, setHistory] = useState<ProctorHistory | null>(null)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const showToast = (message: string) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current)
+    setToast(message)
+    toastTimer.current = setTimeout(() => {
+      toastTimer.current = null
+      setToast('')
+    }, 4000)
+  }
+
+  useEffect(() => () => {
+    if (toastTimer.current) clearTimeout(toastTimer.current)
+  }, [])
 
   const openAction = (row: ActiveAttempt, next: 'extend' | 'message') => {
     setTarget(row)
@@ -61,6 +84,13 @@ export default function SuperMonitoring() {
     setActionError('')
     setMinutes('15')
     setMessageText('')
+    setHistory(null)
+    setHistoryLoading(true)
+    api
+      .get<ProctorHistory>(`/api/admin/monitoring/attempts/${row.id}/history`)
+      .then((data) => setHistory(data))
+      .catch(() => setHistory(null))
+      .finally(() => setHistoryLoading(false))
   }
 
   const closeAction = () => {
@@ -80,8 +110,7 @@ export default function SuperMonitoring() {
     setActionError('')
     try {
       await api.post(`/api/admin/monitoring/attempts/${target.id}/extend`, { minutes: value })
-      setToast(t('super.extendSuccess', { minutes: value }))
-      setTimeout(() => setToast(''), 4000)
+      showToast(t('super.extendSuccess', { minutes: value }))
       setMode(null)
       setTarget(null)
     } catch (err) {
@@ -101,8 +130,7 @@ export default function SuperMonitoring() {
     setActionError('')
     try {
       await api.post(`/api/admin/monitoring/attempts/${target.id}/message`, { text: messageText })
-      setToast(t('super.messageSuccess'))
-      setTimeout(() => setToast(''), 4000)
+      showToast(t('super.messageSuccess'))
       setMode(null)
       setTarget(null)
     } catch (err) {
@@ -110,6 +138,45 @@ export default function SuperMonitoring() {
     } finally {
       setBusy(false)
     }
+  }
+
+  const historyBlock = () => {
+    const entries = history
+      ? [
+          ...history.extensions.map((row) => ({
+            id: row.id,
+            at: row.at,
+            label: t('super.historyExtended', { minutes: row.minutes }),
+            detail: '',
+          })),
+          ...history.messages.map((row) => ({
+            id: row.id,
+            at: row.at,
+            label: t('super.historyMessage'),
+            detail: row.text,
+          })),
+        ].sort((a, b) => b.at.localeCompare(a.at))
+      : []
+    return (
+      <div className="mt-5 border-t border-ink-100 pt-4">
+        <p className="text-xs font-bold uppercase tracking-wide text-ink-500">{t('super.historyTitle')}</p>
+        {historyLoading ? (
+          <p className="mt-2 text-xs text-ink-400">{t('common.loading')}</p>
+        ) : entries.length === 0 ? (
+          <p className="mt-2 text-xs text-ink-400">{t('super.historyEmpty')}</p>
+        ) : (
+          <ul className="mt-2 space-y-1.5">
+            {entries.map((entry) => (
+              <li key={entry.id} className="flex items-start gap-2 text-xs">
+                <span className="shrink-0 font-mono text-[11px] text-ink-400">{time(entry.at)}</span>
+                <span className="font-semibold text-ink-700">{entry.label}</span>
+                {entry.detail ? <span className="text-ink-500">— {entry.detail}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    )
   }
 
   const violationLabel = (type: string): string => {
@@ -126,8 +193,25 @@ export default function SuperMonitoring() {
       network_offline: t('super.vOffline'),
       multiple_sessions: t('super.vMultiSession'),
       ip_change: t('super.vIpChange'),
+      deadline_extended: t('super.vDeadlineExtended'),
+      proctor_message: t('super.vProctorMessage'),
+      started: t('super.vStarted'),
     }
     return map[type] ?? type
+  }
+
+  /** Ringkasan payload untuk event pengawas (menit tambahan / isi pesan). */
+  const eventDetail = (item: FeedItem): string => {
+    const payload = item.payloadJson ?? {}
+    if (item.type === 'deadline_extended') {
+      const minutes = Number(payload.minutes)
+      return Number.isFinite(minutes) && minutes > 0 ? t('super.vMinutesAdded', { minutes }) : ''
+    }
+    if (item.type === 'proctor_message') {
+      const text = String(payload.text ?? '')
+      return text.length > 70 ? `${text.slice(0, 70)}…` : text
+    }
+    return ''
   }
 
   const time = (value: string) => new Date(value).toLocaleTimeString(locale(lang), { hour12: false })
@@ -256,6 +340,11 @@ export default function SuperMonitoring() {
                     <span className="font-semibold text-ink-800">
                       {violationLabel(item.type.replace(/^violation:/, ''))}
                     </span>
+                    {eventDetail(item) ? (
+                      <span className="rounded-md bg-ink-100 px-1.5 py-0.5 text-[11px] text-ink-600">
+                        {eventDetail(item)}
+                      </span>
+                    ) : null}
                     <span className="text-ink-500">
                       {item.userName ?? t('super.participant')} · {item.tenantName ?? '—'}
                     </span>
@@ -301,8 +390,23 @@ export default function SuperMonitoring() {
             onChange={(event) => setMinutes(event.target.value)}
           />
         </label>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {[5, 10, 15, 30].map((value) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setMinutes(String(value))}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                Number(minutes) === value ? 'bg-brand-600 text-white' : 'bg-ink-100 text-ink-600 hover:bg-ink-200'
+              }`}
+            >
+              +{value}
+            </button>
+          ))}
+        </div>
         <p className="mt-2 text-[11px] text-ink-400">{t('super.extendHint')}</p>
         {actionError ? <p className="mt-3 text-xs font-semibold text-rose-600">{actionError}</p> : null}
+        {historyBlock()}
       </Modal>
 
       <Modal
@@ -331,6 +435,7 @@ export default function SuperMonitoring() {
           onChange={(event) => setMessageText(event.target.value)}
         />
         {actionError ? <p className="mt-3 text-xs font-semibold text-rose-600">{actionError}</p> : null}
+        {historyBlock()}
       </Modal>
     </SuperLayout>
   )

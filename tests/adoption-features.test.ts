@@ -4,7 +4,7 @@ import { BACKUP_HEADERS, serializeCsv } from '../server/services/bank-backup'
 import { DEFAULT_CERTIFICATE_TEMPLATE, normalizeCertificateTemplate } from '../server/services/certificate-template'
 import { parseTable, cell } from '../server/lib/csv'
 import { extendedDeadline, normalizeExtendMinutes, normalizeProctorMessage } from '../server/services/proctoring'
-import { analyzeItemSets } from '../server/services/item-analysis'
+import { analyzeItemSets, itemAnalysisCsv } from '../server/services/item-analysis'
 
 describe('analytics scoreValue', () => {
   test('TOEFL/TOEIC memakai total score', () => {
@@ -142,5 +142,20 @@ describe('item analysis & reliability', () => {
     ])
     expect(result.items[0].difficulty).toBe(0.5)
     expect(result.items[0].meanScore).toBe(0.5)
+  })
+
+  test('ekspor CSV memuat kolom dan label kesukaran/daya beda', () => {
+    const result = analyzeItemSets(dichotomous)
+    const csv = itemAnalysisCsv({
+      exam: { id: 'exm_1', title: 'Tes', examType: 'toefl_itp' },
+      generatedAt: '2026-01-01T00:00:00.000Z',
+      ...result,
+    })
+    const lines = csv.trim().split('\r\n')
+    expect(lines[0]).toContain('difficulty_label')
+    expect(lines[0]).toContain('discrimination_label')
+    expect(lines[1]).toContain(',mudah,')
+    expect(lines[4]).toContain(',sulit,')
+    expect(lines[1]).toContain(',baik')
   })
 })

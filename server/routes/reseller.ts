@@ -52,7 +52,7 @@ import { sha256 } from '../lib/crypto'
 import { newId, newToken } from '../lib/ids'
 import { normalizeAffiliateCode } from '../services/affiliate'
 import { tenantAnalytics } from '../services/analytics'
-import { examItemAnalysis } from '../services/item-analysis'
+import { examItemAnalysis, itemAnalysisCsv } from '../services/item-analysis'
 import {
   CertificateTemplateError,
   getCertificateTemplate,
@@ -202,9 +202,23 @@ resellerRoutes.get('/analytics/items', async (c) => {
   const tenant = tenantOf(c)
   const examId = c.req.query('examId')
   if (!examId) return c.json({ error: 'examId wajib diisi' }, 400)
-  const result = await examItemAnalysis(tenant.id, examId)
+  const ignoreFlagged = ['1', 'true'].includes(c.req.query('ignoreFlagged') ?? '')
+  const result = await examItemAnalysis(tenant.id, examId, { ignoreFlagged })
   if (!result) return c.json({ error: 'Ujian tidak ditemukan' }, 404)
   return c.json(result)
+})
+
+resellerRoutes.get('/analytics/items/export', async (c) => {
+  const tenant = tenantOf(c)
+  const examId = c.req.query('examId')
+  if (!examId) return c.json({ error: 'examId wajib diisi' }, 400)
+  const ignoreFlagged = ['1', 'true'].includes(c.req.query('ignoreFlagged') ?? '')
+  const result = await examItemAnalysis(tenant.id, examId, { ignoreFlagged })
+  if (!result) return c.json({ error: 'Ujian tidak ditemukan' }, 404)
+  return c.body(itemAnalysisCsv(result), 200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="analisis-butir-${result.exam.id}.csv"`,
+  })
 })
 
 /* ------------------------------ siswa ------------------------------ */

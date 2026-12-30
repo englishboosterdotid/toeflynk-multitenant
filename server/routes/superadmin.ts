@@ -41,7 +41,7 @@ import { recordPayout } from '../services/ledger'
 import { affiliatePayoutMail, deliverMail, listProblemMails, mailStats, queueMail } from '../services/mail'
 import { notifyTenantStaff } from '../services/notifications'
 import { monitoringSnapshot } from '../services/monitoring'
-import { extendAttemptDeadline, sendProctorMessage } from '../services/proctoring'
+import { extendAttemptDeadline, listProctorUpdates, sendProctorMessage } from '../services/proctoring'
 import { TIERS, TIER_LABEL, setTenantTier, type Tier } from '../services/tiers'
 
 export const superRoutes = new Hono<AppEnv>()
@@ -68,6 +68,13 @@ superRoutes.post('/monitoring/attempts/:id/message', async (c) => {
   const result = await sendProctorMessage(c.req.param('id'), body.text, user.id)
   if (!result.ok) return c.json({ error: result.error }, result.status)
   return c.json({ ok: true, message: result.message })
+})
+
+/** Riwayat aksi pengawas (perpanjangan waktu & pesan) untuk satu attempt. */
+superRoutes.get('/monitoring/attempts/:id/history', async (c) => {
+  const history = await listProctorUpdates(c.req.param('id'))
+  if (!history) return c.json({ error: 'Attempt tidak ditemukan' }, 404)
+  return c.json(history)
 })
 
 /**
