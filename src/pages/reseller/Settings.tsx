@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Loader2, Upload } from 'lucide-react'
+import { Check, Loader2, Sparkles, Upload, Zap } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Alert, Button, Field, Input, Pager, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
+import { Alert, Badge, Button, Field, Input, Pager, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
 import { api, uploadFile } from '../../lib/api'
 import { dateTime } from '../../lib/format'
 import { useI18n, useTr } from '../../lib/i18n'
@@ -206,6 +206,8 @@ export default function ResellerSettings() {
             </div>
           </div>
 
+          <AiSettingsCard slug={slug} />
+
           {error ? <Alert tone="error">{error}</Alert> : null}
 
           <div className="flex items-center gap-3">
@@ -272,6 +274,272 @@ export default function ResellerSettings() {
         <EmailLogCard slug={slug} />
       </div>
     </ResellerLayout>
+  )
+}
+
+interface AiSettingsView {
+  settings: {
+    provider: 'inherit' | 'openai-compatible' | 'anthropic' | 'gemini'
+    hasKey: boolean
+    keyHint: string | null
+    model: string
+    baseUrl: string
+    monthlyLimit: number
+  }
+  effective: {
+    source: 'tenant' | 'env' | 'off'
+    configured: boolean
+    provider: string | null
+    model: string | null
+    baseUrl: string | null
+  }
+  platform: { configured: boolean; provider: string | null; model: string | null }
+  usage: { month: string; count: number; limit: number; remaining: number | null }
+}
+
+interface AiTestResult {
+  ok: boolean
+  source: string
+  provider: string
+  model: string
+  band: number
+  rationale: string
+}
+
+type AiForm = {
+  provider: AiSettingsView['settings']['provider']
+  apiKey: string
+  model: string
+  baseUrl: string
+  monthlyLimit: number
+}
+
+/** Pengaturan penilaian esai AI milik tenant (BYOK) — env platform sebagai fallback. */
+function AiSettingsCard({ slug }: { slug: string }) {
+  const tr = useTr()
+  const { lang } = useI18n()
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: ['reseller-ai-settings', slug],
+    queryFn: () => api.get<AiSettingsView>(`/api/t/${slug}/admin/ai-settings`),
+  })
+  const [form, setForm] = useState<AiForm>({
+    provider: 'inherit',
+    apiKey: '',
+    model: '',
+    baseUrl: '',
+    monthlyLimit: 0,
+  })
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+  const [testResult, setTestResult] = useState<AiTestResult | null>(null)
+  const hydrated = useRef(false)
+
+  useEffect(() => {
+    const data = query.data
+    if (!data || hydrated.current) return
+    setForm({
+      provider: data.settings.provider,
+      apiKey: '',
+      model: data.settings.model,
+      baseUrl: data.settings.baseUrl,
+      monthlyLimit: data.settings.monthlyLimit,
+    })
+    hydrated.current = true
+  }, [query.data])
+
+  const applyView = (data: AiSettingsView) => {
+    queryClient.setQueryData(['reseller-ai-settings', slug], data)
+    setForm({
+      provider: data.settings.provider,
+      apiKey: '',
+      model: data.settings.model,
+      baseUrl: data.settings.baseUrl,
+      monthlyLimit: data.settings.monthlyLimit,
+    })
+  }
+
+  const save = useMutation({
+    mutationFn: (override: Partial<AiForm>) => {
+      const next = { ...form, ...override }
+      return api.put<AiSettingsView>(`/api/t/${slug}/admin/ai-settings`, {
+        provider: next.provider,
+        apiKey: next.apiKey.trim() || undefined,
+        model: next.model,
+        baseUrl: next.baseUrl,
+        monthlyLimit: Number(next.monthlyLimit) || 0,
+      })
+    },
+    onSuccess: (data) => {
+      applyView(data)
+      setError('')
+      setTestResult(null)
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2500)
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Gagal menyimpan'),
+  })
+
+  const test = useMutation({
+    mutationFn: () => api.post<{ result: AiTestResult }>(`/api/t/${slug}/admin/ai-settings/test`, { language: lang }),
+    onSuccess: (data) => {
+      setError('')
+      setTestResult(data.result)
+    },
+    onError: (err) => {
+      setTestResult(null)
+      setError(err instanceof Error ? err.message : 'Gagal menguji koneksi')
+    },
+  })
+
+  if (query.isLoading || !query.data) {
+    return (
+      <div className="card p-5">
+        <h2 className="flex items-center gap-2 text-sm font-bold text-ink-900">
+          <Sparkles size={15} /> {tr('Penilaian esai AI', 'AI essay grading')}
+        </h2>
+        <div className="mt-3">
+          <Spinner />
+        </div>
+      </div>
+    )
+  }
+
+  const data = query.data
+  const effective = data.effective
+  const custom = form.provider !== 'inherit'
+  const defaultModel =
+    form.provider === 'anthropic' ? 'claude-3-5-haiku-latest' : form.provider === 'gemini' ? 'gemini-2.0-flash' : 'gpt-4o-mini'
+
+  return (
+    <div className="card p-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-bold text-ink-900">
+            <Sparkles size={15} /> {tr('Penilaian esai AI', 'AI essay grading')}
+          </h2>
+          <p className="mt-0.5 text-xs text-ink-500">
+            {tr(
+              'Saran skor esai untuk guru. Pakai kunci API sendiri (BYOK) atau ikuti konfigurasi platform.',
+              'Essay score suggestions for teachers. Use your own API key (BYOK) or follow the platform configuration.',
+            )}
+          </p>
+        </div>
+        {effective.configured ? (
+          <Badge tone={effective.source === 'tenant' ? 'green' : 'blue'}>
+            {effective.source === 'tenant'
+              ? tr('Aktif · kunci sendiri', 'Active · own key')
+              : tr('Aktif · kunci platform', 'Active · platform key')}
+          </Badge>
+        ) : (
+          <Badge tone="slate">{tr('Nonaktif', 'Inactive')}</Badge>
+        )}
+      </div>
+
+      <p className="mt-3 rounded-lg bg-ink-50 px-3 py-2 text-[11px] text-ink-500">
+        {tr('Efektif', 'Effective')}:{' '}
+        {effective.configured ? `${effective.provider} · ${effective.model}` : tr('belum dikonfigurasi', 'not configured')}
+        {effective.source === 'env' ? ` · ${tr('fallback env platform', 'platform env fallback')}` : ''}
+        {effective.source === 'tenant' ? ` · ${tr('kunci sendiri', 'own key')}` : ''}
+      </p>
+
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field label={tr('Provider', 'Provider')}>
+          <Select
+            value={form.provider}
+            onChange={(e) => setForm((prev) => ({ ...prev, provider: e.target.value as AiForm['provider'] }))}
+          >
+            <option value="inherit">{tr('Ikuti platform (env)', 'Follow platform (env)')}</option>
+            <option value="openai-compatible">OpenAI-compatible</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="gemini">Google Gemini</option>
+          </Select>
+        </Field>
+
+        <Field
+          label={tr('Batas saran AI per bulan', 'Monthly AI suggestion limit')}
+          hint={tr(`0 = tanpa batas. Terpakai bulan ini: ${data.usage.count}`, `0 = unlimited. Used this month: ${data.usage.count}`)}
+        >
+          <Input
+            type="number"
+            min={0}
+            value={form.monthlyLimit}
+            onChange={(e) => setForm((prev) => ({ ...prev, monthlyLimit: Number(e.target.value) }))}
+          />
+        </Field>
+
+        {custom ? (
+          <>
+            <Field
+              label="API key"
+              className="sm:col-span-2"
+              hint={
+                data.settings.hasKey
+                  ? tr(
+                      `Tersimpan (${data.settings.keyHint}). Kosongkan untuk mempertahankan kunci lama.`,
+                      `Saved (${data.settings.keyHint}). Leave blank to keep the existing key.`,
+                    )
+                  : tr('Disimpan terenkripsi di server.', 'Stored encrypted on the server.')
+              }
+            >
+              <Input
+                type="password"
+                autoComplete="new-password"
+                value={form.apiKey}
+                onChange={(e) => setForm((prev) => ({ ...prev, apiKey: e.target.value }))}
+                placeholder={data.settings.hasKey ? '••••••••' : 'sk-...'}
+              />
+            </Field>
+            <Field label={tr('Model', 'Model')} hint={tr('Kosongkan untuk default provider.', 'Leave blank for the provider default.')}>
+              <Input
+                value={form.model}
+                onChange={(e) => setForm((prev) => ({ ...prev, model: e.target.value }))}
+                placeholder={defaultModel}
+              />
+            </Field>
+            <Field
+              label={tr('Base URL (opsional)', 'Base URL (optional)')}
+              hint={tr('Untuk gateway/proxy atau Ollama: http://localhost:11434/v1', 'For a gateway/proxy or Ollama: http://localhost:11434/v1')}
+            >
+              <Input
+                value={form.baseUrl}
+                onChange={(e) => setForm((prev) => ({ ...prev, baseUrl: e.target.value }))}
+                placeholder="https://api.openai.com/v1"
+              />
+            </Field>
+          </>
+        ) : null}
+      </div>
+
+      {testResult ? (
+        <Alert tone="success">
+          {tr('Koneksi berhasil', 'Connection OK')}: {testResult.provider} · {testResult.model} · {tr('band contoh', 'sample band')}{' '}
+          {testResult.band}
+        </Alert>
+      ) : null}
+      {error ? <Alert tone="error">{error}</Alert> : null}
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button onClick={() => save.mutate({})} disabled={save.isPending}>
+          {save.isPending ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+          {tr('Simpan pengaturan AI', 'Save AI settings')}
+        </Button>
+        <Button variant="ghost" onClick={() => test.mutate()} disabled={test.isPending || !effective.configured}>
+          {test.isPending ? <Loader2 size={15} className="animate-spin" /> : <Zap size={15} />}
+          {tr('Uji koneksi', 'Test connection')}
+        </Button>
+        {data.settings.provider !== 'inherit' ? (
+          <Button
+            variant="ghost"
+            onClick={() => save.mutate({ provider: 'inherit', apiKey: '', model: '', baseUrl: '' })}
+            disabled={save.isPending}
+          >
+            {tr('Kembalikan ke platform', 'Revert to platform')}
+          </Button>
+        ) : null}
+        {saved ? <span className="text-xs font-semibold text-emerald-600">{tr('Tersimpan', 'Saved')}</span> : null}
+      </div>
+    </div>
   )
 }
 

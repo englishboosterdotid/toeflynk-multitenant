@@ -365,6 +365,8 @@ AI_BASE_URL=
 ```
 
 - `openai-compatible` cocok untuk OpenAI, OpenRouter, Groq, vLLM, dan Ollama (`/v1`).
+- Env di atas adalah **fallback platform**. Setiap tenant dapat memakai kunci sendiri (BYOK) lewat **Pengaturan** di panel admin (`/:slug/admin/pengaturan` → kartu "Penilaian esai AI"): pilih provider, isi API key, model/base URL opsional, dan batas saran per bulan (0 = tanpa batas). Kunci tenant disimpan terenkripsi (AES-256-GCM, kunci turunan `SESSION_SECRET`) di tabel `tenant_ai_settings`, tidak pernah dikembalikan ke browser, dan audit tidak memuat nilainya. Mengganti `SESSION_SECRET` membuat kunci tenant lama tidak terbaca — minta tenant mengisi ulang.
+- Tombol "Uji koneksi" mengirim satu contoh esai pendek dan tidak dihitung sebagai pemakaian. Batas bulanan dihitung dari event `ai_suggestion` dan mengembalikan HTTP 429 (`ai_limit_reached`) bila terlampaui.
 - Provider hanya menerima stem soal, pembahasan/pedoman penilaian, dan teks jawaban peserta — tanpa nama/email peserta.
 - Saran AI **tidak** mengubah nilai tersimpan. Guru tetap menekan "Beri nilai" untuk menyimpan; setiap saran dicatat di `attempt_events` (`ai_suggestion`) dan `audit_log` (`attempt.ai_suggest`).
 - Restart aplikasi setelah mengubah env, lalu cek `GET /api/health`.

@@ -127,6 +127,13 @@
       "when": 1798600576516,
       "tag": "0017_p7_exam_pause",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798602941504,
+      "tag": "0018_p8_tenant_ai_settings",
+      "breakpoints": true
     }
   ]
 }

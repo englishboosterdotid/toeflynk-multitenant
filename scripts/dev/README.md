@@ -17,6 +17,7 @@ Skrip verifikasi lokal (API + browser) dan screenshot hasil pengujian. Folder in
 - `verify-exam-docs.mjs` — dokumen administrasi ujian (kartu ujian, daftar hadir, berita acara) + cetak PDF.
 - `verify-stage3.mjs` — ruang tunggu (batas peserta bersamaan), KKM & ulangi ujian, kunci perangkat + reset pengawas. Butuh user uji sementara + entitlement (lihat catatan di skrip).
 - `mock-ai-server.mjs` + `verify-ai-grading.mjs` — saran skor esai AI dengan provider tiruan OpenAI-compatible (`node scripts/dev/mock-ai-server.mjs 4011`, lalu jalankan server dengan `AI_PROVIDER=openai-compatible AI_API_KEY=test-key AI_MODEL=mock-rater AI_BASE_URL=http://127.0.0.1:4011/v1`).
+- `verify-ai-settings.mjs` — pengaturan AI per tenant (BYOK) + fallback env + batas bulanan + uji koneksi + kartu Pengaturan di panel admin (butuh mock-ai-server dan env AI yang sama).
 - `load-test.ts` — seed data besar dan ukur waktu respons endpoint utama.
 - `shots/` — screenshot hasil verifikasi browser.
 - `debug-push-ui.mjs` — utilitas debug Web Push (memakai profil Chrome persisten).

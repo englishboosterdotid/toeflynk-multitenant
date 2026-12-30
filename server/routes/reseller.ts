@@ -80,7 +80,15 @@ import { createVoucherBatch, listVouchers } from '../services/vouchers'
 import { normalizeAccessToken } from '../services/exam-access'
 import { createAnnouncement, listAnnouncements } from '../services/announcements'
 import { recordAudit } from '../services/audit'
-import { AiGraderError, aiErrorMessage, gradeEssay } from '../services/ai-grader'
+import { AiGraderError, aiErrorMessage, gradeWithProvider } from '../services/ai-grader'
+import {
+  AiSettingsError,
+  aiSettingsView,
+  resolveTenantAiConfig,
+  saveTenantAiSettings,
+  tenantAiQuota,
+  testTenantAiConnection,
+} from '../services/ai-settings'
 import { revokeOrderAccess } from '../services/refund-access'
 import { sendPushToUsers } from '../services/push'
 import { loadTenantResults, resultsCsv, summarizeResults } from '../services/results-export'
@@ -2086,13 +2094,31 @@ resellerRoutes.post('/attempts/:id/ai-suggest', async (c) => {
   }
 
   try {
-    const suggestion = await gradeEssay({
-      stem: row.question.stem,
-      instructions: row.question.explanation,
-      rubric: row.answer?.rubricJson ?? null,
-      answer: answerText,
-      language,
-    })
+    const quota = await tenantAiQuota(tenant.id)
+    if (quota.exceeded) {
+      return c.json(
+        {
+          error: msg(
+            `Batas saran AI bulan ini sudah tercapai (${quota.used}/${quota.limit}). Naikkan batas di Pengaturan atau nilai manual.`,
+            `Monthly AI suggestion limit reached (${quota.used}/${quota.limit}). Raise the limit in Settings or grade manually.`,
+          ),
+          code: 'ai_limit_reached',
+        },
+        429,
+      )
+    }
+
+    const { config: aiConfig } = await resolveTenantAiConfig(tenant.id)
+    const suggestion = await gradeWithProvider(
+      {
+        stem: row.question.stem,
+        instructions: row.question.explanation,
+        rubric: row.answer?.rubricJson ?? null,
+        answer: answerText,
+        language,
+      },
+      aiConfig,
+    )
 
     await db.insert(attemptEvents).values({
       id: newId('aev'),
@@ -2121,6 +2147,47 @@ resellerRoutes.post('/attempts/:id/ai-suggest', async (c) => {
       const status = error.code === 'not_configured' ? 503 : 502
       return c.json({ error: aiErrorMessage(error.code, language), code: error.code }, status)
     }
+    throw error
+  }
+})
+
+resellerRoutes.get('/ai-settings', async (c) => {
+  const tenant = tenantOf(c)
+  return c.json(await aiSettingsView(tenant.id))
+})
+
+resellerRoutes.put('/ai-settings', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const body = z
+    .object({
+      provider: z.enum(['inherit', 'openai-compatible', 'anthropic', 'gemini']),
+      apiKey: z.string().max(500).optional(),
+      model: z.string().max(120).optional(),
+      baseUrl: z.string().max(300).optional(),
+      monthlyLimit: z.number().int().min(0).max(1_000_000).optional(),
+    })
+    .parse(await c.req.json())
+  try {
+    return c.json(await saveTenantAiSettings(tenant.id, body, user.id))
+  } catch (error) {
+    if (error instanceof AiSettingsError) return c.json({ error: error.message }, error.status)
+    throw error
+  }
+})
+
+resellerRoutes.post('/ai-settings/test', async (c) => {
+  const tenant = tenantOf(c)
+  const body = await c.req.json().catch(() => ({}))
+  const language = body?.language === 'en' ? 'en' : 'id'
+  try {
+    return c.json({ result: await testTenantAiConnection(tenant.id, language) })
+  } catch (error) {
+    if (error instanceof AiGraderError) {
+      const status = error.code === 'not_configured' ? 503 : 502
+      return c.json({ error: aiErrorMessage(error.code, language), code: error.code }, status)
+    }
+    if (error instanceof AiSettingsError) return c.json({ error: error.message }, error.status)
     throw error
   }
 })
