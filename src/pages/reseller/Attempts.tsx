@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, Printer, ShieldAlert } from 'lucide-react'
+import { Download, Printer, ShieldAlert, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Alert, Badge, Button, EmptyState, Field, Input, Modal, Pager, Spinner, StatusBadge } from '../../components/ui'
@@ -47,7 +47,7 @@ interface Detail {
 
 export default function ResellerAttempts() {
   const { slug = '' } = useParams()
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const queryClient = useQueryClient()
   const [flaggedOnly, setFlaggedOnly] = useState(false)
   const [examFilter, setExamFilter] = useState('')
@@ -56,6 +56,9 @@ export default function ResellerAttempts() {
   const [selected, setSelected] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const [scores, setScores] = useState<Record<string, number>>({})
+  const [aiSuggestions, setAiSuggestions] = useState<
+    Record<string, { band: number; rationale: string; provider: string; model: string }>
+  >({})
 
   const exams = useQuery({
     queryKey: ['reseller-exams', slug],
@@ -109,6 +112,19 @@ export default function ResellerAttempts() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['reseller-attempts', slug] })
       queryClient.invalidateQueries({ queryKey: ['reseller-attempt', slug, selected] })
+    },
+  })
+
+  const suggestAi = useMutation({
+    mutationFn: (itemId: string) =>
+      api.post<{ suggestion: { itemId: string; band: number; rationale: string; provider: string; model: string } }>(
+        `/api/t/${slug}/admin/attempts/${selected}/ai-suggest`,
+        { itemId, language: lang },
+      ),
+    onSuccess: (data) => {
+      const s = data.suggestion
+      setScores((prev) => ({ ...prev, [s.itemId]: s.band }))
+      setAiSuggestions((prev) => ({ ...prev, [s.itemId]: s }))
     },
   })
 
@@ -203,7 +219,7 @@ export default function ResellerAttempts() {
                   </td>
                   <td className="text-xs text-ink-500">{dateTime(attempt.startedAt)}</td>
                   <td className="text-right">
-                    <Button variant="ghost" className="px-3 py-1.5 text-xs" onClick={() => { setSelected(attempt.id); setScores({}) }}>
+                    <Button variant="ghost" className="px-3 py-1.5 text-xs" onClick={() => { setSelected(attempt.id); setScores({}); setAiSuggestions({}); suggestAi.reset() }}>
                       {t('reseller.review')}
                     </Button>
                   </td>
@@ -283,9 +299,37 @@ export default function ResellerAttempts() {
                         />
                         <span className="text-xs text-ink-400">band</span>
                       </div>
+                      {item.type === 'essay' && item.response?.text ? (
+                        <div className="mt-2">
+                          <Button
+                            variant="ghost"
+                            className="px-3 py-1.5 text-xs"
+                            disabled={suggestAi.isPending}
+                            onClick={() => suggestAi.mutate(item.id)}
+                          >
+                            <Sparkles size={13} />{' '}
+                            {suggestAi.isPending && suggestAi.variables === item.id
+                              ? t('reseller.aiSuggesting')
+                              : t('reseller.aiSuggest')}
+                          </Button>
+                          {aiSuggestions[item.id] ? (
+                            <div className="mt-2 rounded-lg border border-violet-100 bg-violet-50/60 p-2 text-xs text-ink-600">
+                              <p className="font-semibold text-violet-700">
+                                {t('reseller.aiSuggestion')} · Band {aiSuggestions[item.id].band} ·{' '}
+                                {aiSuggestions[item.id].provider}/{aiSuggestions[item.id].model}
+                              </p>
+                              <p className="mt-1 whitespace-pre-wrap">{aiSuggestions[item.id].rationale}</p>
+                              <p className="mt-1 text-[11px] text-ink-400">{t('reseller.aiSuggestionNote')}</p>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                 </div>
+                {suggestAi.error ? (
+                  <Alert tone="error">{suggestAi.error instanceof ApiError ? suggestAi.error.message : 'Gagal'}</Alert>
+                ) : null}
                 <Button className="mt-3" disabled={!Object.keys(scores).length || grade.isPending} onClick={() => grade.mutate()}>
                   {grade.isPending ? t('common.loading') : t('reseller.grade')}
                 </Button>

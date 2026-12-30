@@ -7,6 +7,7 @@ import { eq, sql } from 'drizzle-orm'
 import { config, hasR2 } from './config'
 import { mailProvider } from './services/mail'
 import { pushConfigured } from './services/push'
+import { aiConfigured } from './services/ai-grader'
 import { whatsappProvider } from './services/whatsapp'
 import { stats as rateLimitStats } from './services/rate-limit'
 import { db } from './db/client'
@@ -47,6 +48,7 @@ app.get('/api/health', async (c) => {
     mail: mailProvider(),
     whatsapp: whatsappProvider(),
     push: pushConfigured() ? 'configured' : 'off',
+    ai: aiConfigured() ? 'configured' : 'off',
     storage: hasR2 ? 'r2' : 'local',
     rateLimit: rateLimitStats().entries,
     time: new Date().toISOString(),

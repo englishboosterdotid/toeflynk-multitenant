@@ -12,6 +12,7 @@ import {
   affiliates,
   apiKeys,
   answers as answersTable,
+  attemptEvents,
   attemptGroups,
   attemptItems,
   attempts,
@@ -79,6 +80,7 @@ import { createVoucherBatch, listVouchers } from '../services/vouchers'
 import { normalizeAccessToken } from '../services/exam-access'
 import { createAnnouncement, listAnnouncements } from '../services/announcements'
 import { recordAudit } from '../services/audit'
+import { AiGraderError, aiErrorMessage, gradeEssay } from '../services/ai-grader'
 import { revokeOrderAccess } from '../services/refund-access'
 import { sendPushToUsers } from '../services/push'
 import { loadTenantResults, resultsCsv, summarizeResults } from '../services/results-export'
@@ -2040,6 +2042,87 @@ resellerRoutes.post('/attempts/:id/grade', async (c) => {
 
   const result = await finalizeAttempt(attempt.id, { force: true })
   return c.json({ ok: true, result })
+})
+
+/**
+ * Saran skor esai berbantuan AI. Hanya mengembalikan band + alasan; tidak
+ * mengubah nilai tersimpan. Guru tetap menyimpan lewat `POST /attempts/:id/grade`.
+ */
+resellerRoutes.post('/attempts/:id/ai-suggest', async (c) => {
+  const tenant = tenantOf(c)
+  const user = c.get('user')!
+  const body = z
+    .object({ itemId: z.string().min(1), language: z.enum(['id', 'en']).optional() })
+    .parse(await c.req.json())
+  const language = body.language ?? 'id'
+  const msg = (id: string, en: string) => (language === 'en' ? en : id)
+
+  const [attempt] = await db
+    .select()
+    .from(attempts)
+    .where(and(eq(attempts.id, c.req.param('id')), eq(attempts.tenantId, tenant.id)))
+    .limit(1)
+  if (!attempt) return c.json({ error: msg('Attempt tidak ditemukan', 'Attempt not found') }, 404)
+
+  const [row] = await db
+    .select({ item: attemptItems, answer: answersTable, question: questionBank })
+    .from(attemptItems)
+    .leftJoin(answersTable, eq(answersTable.attemptItemId, attemptItems.id))
+    .innerJoin(questionBank, eq(questionBank.id, attemptItems.questionId))
+    .where(and(eq(attemptItems.id, body.itemId), eq(attemptItems.attemptId, attempt.id)))
+    .limit(1)
+  if (!row) return c.json({ error: msg('Soal tidak ditemukan pada attempt ini', 'Question not found in this attempt') }, 404)
+  if (row.question.type !== 'essay') {
+    return c.json(
+      { error: msg('Penilaian AI hanya mendukung soal esai', 'AI grading only supports essay questions'), code: 'unsupported_type' },
+      400,
+    )
+  }
+
+  const response = row.answer?.responseJson
+  const answerText = typeof response?.text === 'string' ? response.text.trim() : ''
+  if (!answerText) {
+    return c.json({ error: msg('Jawaban peserta kosong', 'Student response is empty'), code: 'empty_answer' }, 400)
+  }
+
+  try {
+    const suggestion = await gradeEssay({
+      stem: row.question.stem,
+      instructions: row.question.explanation,
+      rubric: row.answer?.rubricJson ?? null,
+      answer: answerText,
+      language,
+    })
+
+    await db.insert(attemptEvents).values({
+      id: newId('aev'),
+      attemptId: attempt.id,
+      type: 'ai_suggestion',
+      payloadJson: {
+        itemId: row.item.id,
+        band: suggestion.band,
+        provider: suggestion.provider,
+        model: suggestion.model,
+        rationale: suggestion.rationale,
+      },
+    })
+    await recordAudit({
+      tenantId: tenant.id,
+      actorId: user.id,
+      action: 'attempt.ai_suggest',
+      entity: 'attempt',
+      entityId: attempt.id,
+      after: { itemId: row.item.id, band: suggestion.band, provider: suggestion.provider, model: suggestion.model },
+    })
+
+    return c.json({ suggestion: { itemId: row.item.id, ...suggestion } })
+  } catch (error) {
+    if (error instanceof AiGraderError) {
+      const status = error.code === 'not_configured' ? 503 : 502
+      return c.json({ error: aiErrorMessage(error.code, language), code: error.code }, status)
+    }
+    throw error
+  }
 })
 
 resellerRoutes.get('/certificate-template', async (c) => {

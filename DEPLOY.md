@@ -57,6 +57,7 @@ Variabel opsional (boleh dikosongkan saat pertama kali jalan):
 | `MIDTRANS_SERVER_KEY` | wajib kalau `PAYMENT_PROVIDER=midtrans` |
 | `RESEND_API_KEY` | email hanya ditulis ke log container |
 | `R2_*` | upload disimpan lokal di volume `toeflynk_uploads` |
+| `AI_PROVIDER` / `AI_API_KEY` | penilaian esai AI nonaktif; tombol "Sarankan skor AI" mengembalikan 503 dan penilaian manual tetap jalan |
 
 ## 3. TLS
 
@@ -349,3 +350,21 @@ VAPID_SUBJECT=mailto:support@toeflynk.id
 4. Uji dari halaman `/keamanan`: aktifkan notifikasi browser, lalu kirim notifikasi uji. Pastikan service worker `/sw.js` terdaftar dan halaman dilayani lewat HTTPS (atau `localhost`) — browser menolak Push API di origin tidak aman.
 
 Catatan: kunci produksi harus berbeda dari kunci lokal. Mengganti kunci membuat subscription lama tidak valid sampai pengguna mendaftar ulang.
+
+## Penilaian esai berbantuan AI (opsional)
+
+Saran skor esai memakai provider eksternal yang kompatibel. Tanpa konfigurasi, fitur nonaktif (tombol "Sarankan skor AI" mengembalikan HTTP 503) dan penilaian manual tetap berjalan seperti biasa. `/api/health` melaporkan `ai: "configured"` atau `ai: "off"`.
+
+```ini
+# off | openai-compatible | anthropic | gemini
+AI_PROVIDER=openai-compatible
+AI_API_KEY=sk-...
+AI_MODEL=gpt-4o-mini
+# Opsional: gateway/proxy sendiri, atau Ollama lokal (http://localhost:11434/v1)
+AI_BASE_URL=
+```
+
+- `openai-compatible` cocok untuk OpenAI, OpenRouter, Groq, vLLM, dan Ollama (`/v1`).
+- Provider hanya menerima stem soal, pembahasan/pedoman penilaian, dan teks jawaban peserta — tanpa nama/email peserta.
+- Saran AI **tidak** mengubah nilai tersimpan. Guru tetap menekan "Beri nilai" untuk menyimpan; setiap saran dicatat di `attempt_events` (`ai_suggestion`) dan `audit_log` (`attempt.ai_suggest`).
+- Restart aplikasi setelah mengubah env, lalu cek `GET /api/health`.
