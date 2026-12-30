@@ -99,6 +99,8 @@ export default function ExamRunner() {
   const [syncState, setSyncState] = useState<'saved' | 'pending' | 'saving' | 'offline'>('saved')
   /** Kontrol pengawas: deadline bisa diperpanjang & pesan tampil di layar ujian. */
   const [liveDeadline, setLiveDeadline] = useState<number | null>(null)
+  /** Terisi saat pengawas menjeda ujian: jam berhenti dan layar terkunci. */
+  const [pausedAt, setPausedAt] = useState<number | null>(null)
   const [proctorMessage, setProctorMessage] = useState<string | null>(null)
   const [extensionNotice, setExtensionNotice] = useState('')
   const seenMessages = useRef<Set<string>>(new Set())
@@ -189,9 +191,10 @@ export default function ExamRunner() {
     return () => clearInterval(timer)
   }, [attempt])
 
-  const remaining = Math.max(0, Math.floor((deadline - now) / 1000))
+  // Jam berhenti saat dijeda: sisa waktu dihitung dari pausedAt, bukan waktu berjalan.
+  const remaining = Math.max(0, Math.floor((deadline - (pausedAt ?? now)) / 1000))
 
-  // Polling ringan ke server: pengawas bisa menambah waktu atau mengirim pesan.
+  // Polling ringan ke server: pengawas bisa menambah waktu, menjeda, atau mengirim pesan.
   useEffect(() => {
     if (!started || !attempt || attempt.status !== 'in_progress') return
     let alive = true
@@ -200,11 +203,14 @@ export default function ExamRunner() {
         const res = await api.get<{
           status: string
           deadlineAt: string
+          paused: boolean
+          pausedAt: string | null
           messages: { id: string; text: string; at: string }[]
           extensions: { id: string; minutes: number; deadlineAt: string; at: string }[]
         }>(`/api/t/${slug}/student/attempts/${attempt.id}/live`)
         if (!alive) return
         setLiveDeadline(new Date(res.deadlineAt).getTime())
+        setPausedAt(res.paused && res.pausedAt ? new Date(res.pausedAt).getTime() : null)
         const freshMessages = res.messages.filter((row) => !seenMessages.current.has(row.id))
         for (const row of res.messages) seenMessages.current.add(row.id)
         if (freshMessages.length) setProctorMessage(freshMessages[freshMessages.length - 1].text)
@@ -228,7 +234,7 @@ export default function ExamRunner() {
       }
     }
     void poll()
-    const timer = setInterval(() => void poll(), 15_000)
+    const timer = setInterval(() => void poll(), 5_000)
     return () => {
       alive = false
       clearInterval(timer)
@@ -303,6 +309,12 @@ export default function ExamRunner() {
           pending.current = false
           clearDraft()
           navigate(`/${slug}/app/hasil/${attempt.id}`)
+          return false
+        }
+        if (message.includes('dijeda')) {
+          // Tetap simpan antrean; kirim ulang setelah pengawas melanjutkan ujian.
+          setSyncState('pending')
+          scheduleRetry()
           return false
         }
         if (err instanceof ApiError) setNotice(message)
@@ -546,8 +558,8 @@ export default function ExamRunner() {
 
   useEffect(() => {
     if (!started || !attempt || attempt.status !== 'in_progress') return
-    if (remaining === 0 && !submittingRef.current) submit(true)
-  }, [remaining, started, attempt, submit])
+    if (remaining === 0 && !pausedAt && !submittingRef.current) submit(true)
+  }, [remaining, pausedAt, started, attempt, submit])
 
   const sectionOf = useMemo(() => {
     const map = new Map<string, Section>()
@@ -721,6 +733,16 @@ export default function ExamRunner() {
             <Button className="mt-5 w-full" onClick={() => setProctorMessage(null)}>
               {t('student.proctorMessageOk')}
             </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {pausedAt ? (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-ink-900/80 px-5" role="dialog" aria-modal="true" aria-label={t('student.pausedTitle')}>
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-xl">
+            <p className="text-xs font-bold uppercase tracking-wide text-amber-600">{t('student.pausedTitle')}</p>
+            <p className="mt-3 text-sm leading-relaxed text-ink-700">{t('student.pausedBody')}</p>
+            <p className="mt-4 font-mono text-2xl font-bold text-ink-900">{duration(remaining)}</p>
           </div>
         </div>
       ) : null}

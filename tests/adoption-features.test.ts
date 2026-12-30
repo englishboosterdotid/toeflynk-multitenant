@@ -3,7 +3,7 @@ import { scoreValue } from '../server/services/analytics'
 import { BACKUP_HEADERS, serializeCsv } from '../server/services/bank-backup'
 import { DEFAULT_CERTIFICATE_TEMPLATE, normalizeCertificateTemplate } from '../server/services/certificate-template'
 import { parseTable, cell } from '../server/lib/csv'
-import { extendedDeadline, normalizeExtendMinutes, normalizeProctorMessage } from '../server/services/proctoring'
+import { extendedDeadline, normalizeExtendMinutes, normalizeProctorMessage, resumedDeadline } from '../server/services/proctoring'
 import { analyzeItemSets, itemAnalysisCsv } from '../server/services/item-analysis'
 
 describe('analytics scoreValue', () => {
@@ -89,6 +89,15 @@ describe('proctor controls', () => {
     expect(normalizeProctorMessage('   ')).toBeNull()
     expect(normalizeProctorMessage('x'.repeat(501))).toBeNull()
     expect(normalizeProctorMessage(123)).toBeNull()
+  })
+
+  test('jeda menggeser deadline sebesar durasi jeda saat dilanjutkan', () => {
+    const deadline = new Date('2026-01-01T10:30:00Z')
+    const pausedAt = new Date('2026-01-01T10:00:00Z')
+    const now = new Date('2026-01-01T10:10:00Z')
+    expect(resumedDeadline(deadline, pausedAt, now).toISOString()).toBe('2026-01-01T10:40:00.000Z')
+    // Tambahan waktu saat dijeda dihitung dari titik jeda, bukan dari jam berjalan.
+    expect(extendedDeadline(deadline, pausedAt, 10).toISOString()).toBe('2026-01-01T10:40:00.000Z')
   })
 })
 

@@ -540,6 +540,7 @@ studentRoutes.patch('/attempts/:id/answers', async (c) => {
     .parse(await c.req.json())
 
   if (body.token !== attempt.attemptToken) return c.json({ error: 'Sesi ujian tidak valid' }, 409)
+  if (attempt.pausedAt) return c.json({ error: 'Ujian sedang dijeda oleh pengawas', paused: true }, 423)
   if (Date.now() > attempt.deadlineAt.getTime() + GRACE_MS) {
     await finalizeAttempt(attempt.id)
     return c.json({ error: 'Waktu ujian habis', autoSubmitted: true }, 409)

@@ -14,6 +14,7 @@ export async function monitoringSnapshot() {
       status: attempts.status,
       startedAt: attempts.startedAt,
       deadlineAt: attempts.deadlineAt,
+      pausedAt: attempts.pausedAt,
       lastSeenAt: attempts.lastSeenAt,
       flagged: attempts.flagged,
       flagReasons: attempts.flagReasons,

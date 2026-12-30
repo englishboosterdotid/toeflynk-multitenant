@@ -20,6 +20,10 @@ export type MessageResult =
   | { ok: true; message: { id: string; text: string; at: string } }
   | { ok: false; status: 400 | 404 | 409; error: string }
 
+export type PauseResult =
+  | { ok: true; paused: boolean; pausedAt: string | null; deadlineAt: string }
+  | { ok: false; status: 400 | 404 | 409; error: string }
+
 /** Batasi tambahan waktu ke rentang wajar agar tidak salah ketik. */
 export function normalizeExtendMinutes(value: unknown) {
   const n = Math.round(Number(value))
@@ -32,6 +36,12 @@ export function normalizeExtendMinutes(value: unknown) {
 export function extendedDeadline(current: Date, now: Date, minutes: number) {
   const base = Math.max(current.getTime(), now.getTime())
   return new Date(base + minutes * 60_000)
+}
+
+/** Saat dilanjutkan, sisa waktu sama seperti saat dijeda: deadline bergeser sebesar durasi jeda. */
+export function resumedDeadline(deadline: Date, pausedAt: Date, now: Date) {
+  const pausedMs = Math.max(0, now.getTime() - pausedAt.getTime())
+  return new Date(deadline.getTime() + pausedMs)
 }
 
 export function normalizeProctorMessage(value: unknown) {
@@ -54,7 +64,8 @@ export async function extendAttemptDeadline(
   if (attempt.status !== 'in_progress') return { ok: false, status: 409, error: 'Ujian sudah tidak berjalan' }
 
   const now = new Date()
-  const deadlineAt = extendedDeadline(attempt.deadlineAt, now, minutes)
+  // Saat ujian dijeda, jam berhenti di pausedAt — tambahan waktu dihitung dari titik itu.
+  const deadlineAt = extendedDeadline(attempt.deadlineAt, attempt.pausedAt ?? now, minutes)
   await db.update(attempts).set({ deadlineAt }).where(eq(attempts.id, attempt.id))
   await db.insert(attemptEvents).values({
     id: newId('aev'),
@@ -106,10 +117,71 @@ export async function sendProctorMessage(
   return { ok: true, message: { id: row.id, text, at: row.at.toISOString() } }
 }
 
+/** Jeda / lanjutkan ujian yang sedang berjalan. */
+export async function setAttemptPaused(
+  attemptId: string,
+  paused: boolean,
+  actorId: string | null,
+): Promise<PauseResult> {
+  const [attempt] = await db.select().from(attempts).where(eq(attempts.id, attemptId)).limit(1)
+  if (!attempt) return { ok: false, status: 404, error: 'Attempt tidak ditemukan' }
+  if (attempt.status !== 'in_progress') return { ok: false, status: 409, error: 'Ujian sudah tidak berjalan' }
+
+  const now = new Date()
+  if (paused) {
+    if (attempt.pausedAt) {
+      return {
+        ok: true,
+        paused: true,
+        pausedAt: attempt.pausedAt.toISOString(),
+        deadlineAt: attempt.deadlineAt.toISOString(),
+      }
+    }
+    await db.update(attempts).set({ pausedAt: now }).where(eq(attempts.id, attempt.id))
+    await db.insert(attemptEvents).values({
+      id: newId('aev'),
+      attemptId: attempt.id,
+      type: 'paused',
+      payloadJson: { by: actorId },
+    })
+    await recordAudit({
+      tenantId: attempt.tenantId,
+      actorId,
+      action: 'attempt.pause',
+      entity: 'attempt',
+      entityId: attempt.id,
+    })
+    return { ok: true, paused: true, pausedAt: now.toISOString(), deadlineAt: attempt.deadlineAt.toISOString() }
+  }
+
+  if (!attempt.pausedAt) {
+    return { ok: true, paused: false, pausedAt: null, deadlineAt: attempt.deadlineAt.toISOString() }
+  }
+  const deadlineAt = resumedDeadline(attempt.deadlineAt, attempt.pausedAt, now)
+  const pausedMs = Math.max(0, now.getTime() - attempt.pausedAt.getTime())
+  await db.update(attempts).set({ pausedAt: null, deadlineAt }).where(eq(attempts.id, attempt.id))
+  await db.insert(attemptEvents).values({
+    id: newId('aev'),
+    attemptId: attempt.id,
+    type: 'resumed',
+    payloadJson: { by: actorId, pausedMs, deadlineAt: deadlineAt.toISOString() },
+  })
+  await recordAudit({
+    tenantId: attempt.tenantId,
+    actorId,
+    action: 'attempt.resume',
+    entity: 'attempt',
+    entityId: attempt.id,
+    before: { deadlineAt: attempt.deadlineAt.toISOString() },
+    after: { deadlineAt: deadlineAt.toISOString(), pausedMs },
+  })
+  return { ok: true, paused: false, pausedAt: null, deadlineAt: deadlineAt.toISOString() }
+}
+
 /** Dipoll layar ujian siswa: deadline terbaru + pesan pengawas. */
 export async function listProctorUpdates(attemptId: string) {
   const [attempt] = await db
-    .select({ deadlineAt: attempts.deadlineAt, status: attempts.status })
+    .select({ deadlineAt: attempts.deadlineAt, status: attempts.status, pausedAt: attempts.pausedAt })
     .from(attempts)
     .where(eq(attempts.id, attemptId))
     .limit(1)
@@ -118,13 +190,20 @@ export async function listProctorUpdates(attemptId: string) {
   const events = await db
     .select({ id: attemptEvents.id, type: attemptEvents.type, payloadJson: attemptEvents.payloadJson, at: attemptEvents.at })
     .from(attemptEvents)
-    .where(and(eq(attemptEvents.attemptId, attemptId), inArray(attemptEvents.type, ['proctor_message', 'deadline_extended'])))
+    .where(
+      and(
+        eq(attemptEvents.attemptId, attemptId),
+        inArray(attemptEvents.type, ['proctor_message', 'deadline_extended', 'paused', 'resumed']),
+      ),
+    )
     .orderBy(asc(attemptEvents.at))
     .limit(50)
 
   return {
     status: attempt.status,
     deadlineAt: attempt.deadlineAt.toISOString(),
+    paused: Boolean(attempt.pausedAt),
+    pausedAt: attempt.pausedAt ? attempt.pausedAt.toISOString() : null,
     messages: events
       .filter((event) => event.type === 'proctor_message')
       .map((event) => ({
@@ -138,6 +217,13 @@ export async function listProctorUpdates(attemptId: string) {
         id: event.id,
         minutes: Number((event.payloadJson as any)?.minutes ?? 0),
         deadlineAt: String((event.payloadJson as any)?.deadlineAt ?? ''),
+        at: event.at.toISOString(),
+      })),
+    pauses: events
+      .filter((event) => event.type === 'paused' || event.type === 'resumed')
+      .map((event) => ({
+        id: event.id,
+        type: event.type as 'paused' | 'resumed',
         at: event.at.toISOString(),
       })),
   }

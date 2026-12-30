@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, AlertTriangle, Clock3, MessageSquare, PlusCircle, Radio, ShieldAlert } from 'lucide-react'
+import { Activity, AlertTriangle, Clock3, MessageSquare, Pause, Play, PlusCircle, Radio, ShieldAlert } from 'lucide-react'
 import { Badge, Button, EmptyState, Input, Modal, Stat, Textarea } from '../../components/ui'
 import { api } from '../../lib/api'
 import { locale, useI18n } from '../../lib/i18n'
@@ -10,6 +10,7 @@ interface ActiveAttempt {
   status: string
   startedAt: string
   deadlineAt: string
+  pausedAt: string | null
   lastSeenAt: string
   flagged: boolean
   flagReasons: string[]
@@ -44,8 +45,11 @@ interface Snapshot {
 interface ProctorHistory {
   status: string
   deadlineAt: string
+  paused: boolean
+  pausedAt: string | null
   messages: { id: string; text: string; at: string }[]
   extensions: { id: string; minutes: number; deadlineAt: string; at: string }[]
+  pauses: { id: string; type: 'paused' | 'resumed'; at: string }[]
 }
 
 export default function SuperMonitoring() {
@@ -63,6 +67,7 @@ export default function SuperMonitoring() {
   const [toast, setToast] = useState('')
   const [history, setHistory] = useState<ProctorHistory | null>(null)
   const [historyLoading, setHistoryLoading] = useState(false)
+  const [pauseBusyId, setPauseBusyId] = useState<string | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const showToast = (message: string) => {
@@ -140,6 +145,19 @@ export default function SuperMonitoring() {
     }
   }
 
+  const togglePause = async (row: ActiveAttempt) => {
+    const paused = !row.pausedAt
+    setPauseBusyId(row.id)
+    try {
+      await api.post(`/api/admin/monitoring/attempts/${row.id}/pause`, { paused })
+      showToast(paused ? t('super.pauseSuccess') : t('super.resumeSuccess'))
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('super.actionFailed'))
+    } finally {
+      setPauseBusyId(null)
+    }
+  }
+
   const historyBlock = () => {
     const entries = history
       ? [
@@ -154,6 +172,12 @@ export default function SuperMonitoring() {
             at: row.at,
             label: t('super.historyMessage'),
             detail: row.text,
+          })),
+          ...(history.pauses ?? []).map((row) => ({
+            id: row.id,
+            at: row.at,
+            label: row.type === 'paused' ? t('super.historyPaused') : t('super.historyResumed'),
+            detail: '',
           })),
         ].sort((a, b) => b.at.localeCompare(a.at))
       : []
@@ -196,6 +220,8 @@ export default function SuperMonitoring() {
       deadline_extended: t('super.vDeadlineExtended'),
       proctor_message: t('super.vProctorMessage'),
       started: t('super.vStarted'),
+      paused: t('super.vPaused'),
+      resumed: t('super.vResumed'),
     }
     return map[type] ?? type
   }
@@ -305,10 +331,22 @@ export default function SuperMonitoring() {
                         <td className="text-xs text-ink-500">{ago(row.lastSeenAt)}</td>
                         <td className="text-xs font-semibold">{row.integrityScore}</td>
                         <td>
-                          {row.flagged ? <Badge tone="red">{t('super.flagged')}</Badge> : <Badge tone="green">{t('super.normal')}</Badge>}
+                          <div className="flex flex-wrap gap-1">
+                            {row.flagged ? <Badge tone="red">{t('super.flagged')}</Badge> : <Badge tone="green">{t('super.normal')}</Badge>}
+                            {row.pausedAt ? <Badge tone="amber">{t('super.pausedBadge')}</Badge> : null}
+                          </div>
                         </td>
                         <td>
                           <div className="flex flex-wrap gap-1.5">
+                            <Button
+                              variant={row.pausedAt ? 'primary' : 'ghost'}
+                              className="px-2 py-1 text-[11px]"
+                              disabled={pauseBusyId === row.id}
+                              onClick={() => togglePause(row)}
+                            >
+                              {row.pausedAt ? <Play size={13} /> : <Pause size={13} />}
+                              {row.pausedAt ? t('super.resume') : t('super.pause')}
+                            </Button>
                             <Button variant="soft" className="px-2 py-1 text-[11px]" onClick={() => openAction(row, 'extend')}>
                               <PlusCircle size={13} /> {t('super.extendTime')}
                             </Button>

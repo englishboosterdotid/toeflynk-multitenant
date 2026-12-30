@@ -41,7 +41,7 @@ import { recordPayout } from '../services/ledger'
 import { affiliatePayoutMail, deliverMail, listProblemMails, mailStats, queueMail } from '../services/mail'
 import { notifyTenantStaff } from '../services/notifications'
 import { monitoringSnapshot } from '../services/monitoring'
-import { extendAttemptDeadline, listProctorUpdates, sendProctorMessage } from '../services/proctoring'
+import { extendAttemptDeadline, listProctorUpdates, sendProctorMessage, setAttemptPaused } from '../services/proctoring'
 import { TIERS, TIER_LABEL, setTenantTier, type Tier } from '../services/tiers'
 
 export const superRoutes = new Hono<AppEnv>()
@@ -68,6 +68,15 @@ superRoutes.post('/monitoring/attempts/:id/message', async (c) => {
   const result = await sendProctorMessage(c.req.param('id'), body.text, user.id)
   if (!result.ok) return c.json({ error: result.error }, result.status)
   return c.json({ ok: true, message: result.message })
+})
+
+/** Jeda / lanjutkan ujian peserta (jam berhenti saat dijeda). */
+superRoutes.post('/monitoring/attempts/:id/pause', async (c) => {
+  const user = c.get('user')!
+  const body = z.object({ paused: z.boolean() }).parse(await c.req.json())
+  const result = await setAttemptPaused(c.req.param('id'), body.paused, user.id)
+  if (!result.ok) return c.json({ error: result.error }, result.status)
+  return c.json({ ok: true, paused: result.paused, pausedAt: result.pausedAt, deadlineAt: result.deadlineAt })
 })
 
 /** Riwayat aksi pengawas (perpanjangan waktu & pesan) untuk satu attempt. */

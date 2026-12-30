@@ -341,6 +341,8 @@ export const attempts = pgTable(
     sectionStatesJson: jsonb('section_states_json').$type<Record<string, any>>(),
     startedAt: ts('started_at').notNull().defaultNow(),
     deadlineAt: ts('deadline_at').notNull(),
+    /** Terisi saat pengawas menjeda ujian; jam berhenti sampai dilanjutkan. */
+    pausedAt: ts('paused_at'),
     submittedAt: ts('submitted_at'),
     lastSeenAt: ts('last_seen_at').notNull().defaultNow(),
     rawJson: jsonb('raw_json').$type<Record<string, number>>(),
