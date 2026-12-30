@@ -64,6 +64,34 @@ interface ItemAnalysisData {
   summary: { attempts: number; items: number; meanTotal: number; sdTotal: number; needsMoreData: boolean }
 }
 
+interface AiCompareData {
+  examId: string
+  exam: { id: string; title: string }
+  totalSuggestions: number
+  compared: number
+  pendingTeacher: number
+  autoGraded: number
+  meanAbsDiff: number | null
+  withinHalfBand: number
+  withinHalfBandRate: number | null
+  withinOneBand: number
+  withinOneBandRate: number | null
+  exact: number
+  exactRate: number | null
+  items: {
+    attemptId: string
+    itemId: string
+    aiBand: number
+    teacherBand: number | null
+    diff: number | null
+    absDiff: number | null
+    source: 'suggestion' | 'auto'
+    provider: string | null
+    model: string | null
+    gradedBy: string | null
+  }[]
+}
+
 const skillLabel: Record<string, string> = {
   listening: 'Listening',
   structure: 'Structure',
@@ -91,6 +119,12 @@ export default function ResellerAnalytics() {
       api.get<ItemAnalysisData>(
         `/api/t/${slug}/admin/analytics/items?examId=${examId}${ignoreFlagged ? '&ignoreFlagged=1' : ''}`,
       ),
+    enabled: Boolean(examId),
+  })
+
+  const { data: aiCompare, isLoading: aiCompareLoading } = useQuery({
+    queryKey: ['reseller-ai-compare', slug, examId],
+    queryFn: () => api.get<AiCompareData>(`/api/t/${slug}/admin/analytics/ai-compare?examId=${examId}`),
     enabled: Boolean(examId),
   })
 
@@ -296,6 +330,7 @@ export default function ResellerAnalytics() {
       </div>
 
       {examId ? (
+        <>
         <div className="card mt-5 p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -429,6 +464,110 @@ export default function ResellerAnalytics() {
             <p className="mt-5 text-sm text-ink-500">{tr('Analisis butir belum tersedia.', 'Item analysis is not available yet.')}</p>
           )}
         </div>
+
+        <div className="card mt-5 p-5">
+          <div>
+            <h2 className="text-sm font-bold text-ink-900">{tr('Saran AI vs nilai guru', 'AI suggestions vs teacher grades')}</h2>
+            <p className="mt-0.5 text-xs text-ink-500">
+              {tr(
+                'Kesesuaian band saran AI dengan nilai akhir yang disimpan guru.',
+                'Agreement between AI suggested bands and final teacher grades.',
+              )}
+            </p>
+          </div>
+          {aiCompareLoading ? (
+            <p className="mt-4 text-sm text-ink-500">{t('common.loading')}</p>
+          ) : aiCompare ? (
+            aiCompare.totalSuggestions === 0 ? (
+              <p className="mt-4 text-sm text-ink-500">
+                {tr(
+                  'Belum ada saran AI untuk ujian ini. Gunakan "Sarankan skor AI" di menu Attempt atau aktifkan auto-grade di Pengaturan.',
+                  'No AI suggestions for this exam yet. Use "Suggest score with AI" in Attempts or enable auto-grade in Settings.',
+                )}
+              </p>
+            ) : (
+              <>
+                <div className="mt-4 grid gap-3 sm:grid-cols-4">
+                  {[
+                    { label: tr('Saran AI', 'AI suggestions'), value: String(aiCompare.totalSuggestions) },
+                    { label: tr('Dibandingkan', 'Compared'), value: String(aiCompare.compared) },
+                    {
+                      label: tr('Rata-rata selisih', 'Mean abs. difference'),
+                      value: aiCompare.meanAbsDiff != null ? aiCompare.meanAbsDiff.toFixed(2) : '—',
+                    },
+                    {
+                      label: tr('Selisih ≤ 0,5 band', 'Within 0.5 band'),
+                      value: aiCompare.withinHalfBandRate != null ? `${Math.round(aiCompare.withinHalfBandRate * 100)}%` : '—',
+                    },
+                  ].map((stat) => (
+                    <div key={stat.label} className="rounded-xl bg-ink-50 p-3">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-400">{stat.label}</p>
+                      <p className="mt-1 font-mono text-lg font-bold text-ink-900">{stat.value}</p>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-2 text-[11px] text-ink-400">
+                  {tr(
+                    `${aiCompare.autoGraded} dinilai otomatis AI (belum ada pembanding guru), ${aiCompare.pendingTeacher} menunggu nilai guru.`,
+                    `${aiCompare.autoGraded} auto-graded by AI (no teacher comparison yet), ${aiCompare.pendingTeacher} waiting for teacher grades.`,
+                  )}
+                </p>
+                {aiCompare.items.length ? (
+                  <div className="table-wrap mt-4">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Attempt</th>
+                          <th>{tr('Butir', 'Item')}</th>
+                          <th>{tr('Sumber', 'Source')}</th>
+                          <th>{tr('Band AI', 'AI band')}</th>
+                          <th>{tr('Nilai guru', 'Teacher band')}</th>
+                          <th>{tr('Selisih', 'Diff')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {aiCompare.items.slice(0, 50).map((row) => (
+                          <tr key={`${row.attemptId}:${row.itemId}`}>
+                            <td className="font-mono text-[11px] text-ink-500">{row.attemptId}</td>
+                            <td className="font-mono text-[11px] text-ink-500">{row.itemId}</td>
+                            <td>
+                              <Badge tone={row.source === 'auto' ? 'purple' : 'blue'}>
+                                {row.source === 'auto' ? tr('Auto', 'Auto') : tr('Saran', 'Suggestion')}
+                              </Badge>
+                            </td>
+                            <td className="font-mono text-xs font-bold">{row.aiBand.toFixed(1)}</td>
+                            <td className="font-mono text-xs">
+                              {row.teacherBand != null
+                                ? row.teacherBand.toFixed(1)
+                                : row.gradedBy === 'ai'
+                                  ? tr('— (AI)', '— (AI)')
+                                  : '—'}
+                            </td>
+                            <td className="font-mono text-xs">
+                              {row.absDiff != null && row.diff != null ? (
+                                <Badge tone={row.absDiff === 0 ? 'green' : row.absDiff <= 0.5 ? 'amber' : 'red'}>
+                                  {row.diff > 0 ? '+' : ''}
+                                  {row.diff.toFixed(1)}
+                                </Badge>
+                              ) : (
+                                <span className="text-ink-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+              </>
+            )
+          ) : (
+            <p className="mt-4 text-sm text-ink-500">
+              {tr('Perbandingan AI belum tersedia.', 'AI comparison is not available yet.')}
+            </p>
+          )}
+        </div>
+        </>
       ) : null}
     </ResellerLayout>
   )

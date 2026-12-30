@@ -40,6 +40,7 @@ interface Detail {
     response: any
     isCorrect: boolean | null
     scoreRaw: number | null
+    gradedBy: string | null
     points: number
     explanation: string | null
   }[]
@@ -278,7 +279,10 @@ export default function ResellerAttempts() {
                 <div className="space-y-3">
                   {manualItems.map((item) => (
                     <div key={item.id} className="rounded-xl border border-ink-100 p-3">
-                      <p className="text-xs font-semibold text-ink-700">#{item.position + 1} · {item.type}</p>
+                      <p className="flex items-center gap-2 text-xs font-semibold text-ink-700">
+                        #{item.position + 1} · {item.type}
+                        {item.gradedBy === 'ai' ? <Badge tone="purple">{t('reseller.aiGraded')}</Badge> : null}
+                      </p>
                       <p className="mt-1 line-clamp-2 text-xs text-ink-500">{item.stem}</p>
                       {item.response?.audioUrl ? (
                         <audio controls src={item.response.audioUrl} className="mt-2 w-full" />

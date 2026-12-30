@@ -1242,11 +1242,16 @@ export const studentProfiles = pgTable(
  */
 export const tenantAiSettings = pgTable('tenant_ai_settings', {
   tenantId: text('tenant_id').primaryKey(),
-  provider: text('provider').$type<'inherit' | 'openai-compatible' | 'anthropic' | 'gemini'>().notNull().default('inherit'),
+  provider: text('provider')
+    .$type<'inherit' | 'openai-compatible' | 'anthropic' | 'gemini' | 'ollama'>()
+    .notNull()
+    .default('inherit'),
   apiKeyEnc: text('api_key_enc'),
   model: text('model'),
   baseUrl: text('base_url'),
   monthlyLimit: integer('monthly_limit').notNull().default(0),
+  /** Nilai esai otomatis dengan AI saat peserta mengumpulkan (opsional). */
+  autoGrade: boolean('auto_grade').notNull().default(false),
   updatedBy: text('updated_by'),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 })

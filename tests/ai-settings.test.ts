@@ -96,7 +96,7 @@ describe('normalizeAiSettingsInput', () => {
         { provider: 'inherit', apiKey: 'sk-baru', model: 'm', baseUrl: 'https://x.test', monthlyLimit: 25 },
         'sk-lama',
       ),
-    ).toEqual({ provider: 'inherit', apiKey: null, model: null, baseUrl: null, monthlyLimit: 25 })
+    ).toEqual({ provider: 'inherit', apiKey: null, model: null, baseUrl: null, monthlyLimit: 25, autoGrade: false })
   })
 
   test('kunci sendiri wajib diisi atau sudah tersimpan', () => {
@@ -120,6 +120,7 @@ describe('normalizeAiSettingsInput', () => {
       model: 'llama3.1',
       baseUrl: 'http://localhost:11434/v1',
       monthlyLimit: 12,
+      autoGrade: false,
     })
   })
 

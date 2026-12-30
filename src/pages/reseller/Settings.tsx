@@ -279,12 +279,13 @@ export default function ResellerSettings() {
 
 interface AiSettingsView {
   settings: {
-    provider: 'inherit' | 'openai-compatible' | 'anthropic' | 'gemini'
+    provider: 'inherit' | 'openai-compatible' | 'anthropic' | 'gemini' | 'ollama'
     hasKey: boolean
     keyHint: string | null
     model: string
     baseUrl: string
     monthlyLimit: number
+    autoGrade: boolean
   }
   effective: {
     source: 'tenant' | 'env' | 'off'
@@ -312,6 +313,7 @@ type AiForm = {
   model: string
   baseUrl: string
   monthlyLimit: number
+  autoGrade: boolean
 }
 
 /** Pengaturan penilaian esai AI milik tenant (BYOK) — env platform sebagai fallback. */
@@ -329,6 +331,7 @@ function AiSettingsCard({ slug }: { slug: string }) {
     model: '',
     baseUrl: '',
     monthlyLimit: 0,
+    autoGrade: false,
   })
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
@@ -344,6 +347,7 @@ function AiSettingsCard({ slug }: { slug: string }) {
       model: data.settings.model,
       baseUrl: data.settings.baseUrl,
       monthlyLimit: data.settings.monthlyLimit,
+      autoGrade: data.settings.autoGrade,
     })
     hydrated.current = true
   }, [query.data])
@@ -356,6 +360,7 @@ function AiSettingsCard({ slug }: { slug: string }) {
       model: data.settings.model,
       baseUrl: data.settings.baseUrl,
       monthlyLimit: data.settings.monthlyLimit,
+      autoGrade: data.settings.autoGrade,
     })
   }
 
@@ -368,6 +373,7 @@ function AiSettingsCard({ slug }: { slug: string }) {
         model: next.model,
         baseUrl: next.baseUrl,
         monthlyLimit: Number(next.monthlyLimit) || 0,
+        autoGrade: next.autoGrade,
       })
     },
     onSuccess: (data) => {
@@ -409,7 +415,14 @@ function AiSettingsCard({ slug }: { slug: string }) {
   const effective = data.effective
   const custom = form.provider !== 'inherit'
   const defaultModel =
-    form.provider === 'anthropic' ? 'claude-3-5-haiku-latest' : form.provider === 'gemini' ? 'gemini-2.0-flash' : 'gpt-4o-mini'
+    form.provider === 'anthropic'
+      ? 'claude-3-5-haiku-latest'
+      : form.provider === 'gemini'
+        ? 'gemini-2.0-flash'
+        : form.provider === 'ollama'
+          ? 'llama3.1'
+          : 'gpt-4o-mini'
+  const isOllama = form.provider === 'ollama'
 
   return (
     <div className="card p-5">
@@ -453,6 +466,7 @@ function AiSettingsCard({ slug }: { slug: string }) {
             <option value="openai-compatible">OpenAI-compatible</option>
             <option value="anthropic">Anthropic (Claude)</option>
             <option value="gemini">Google Gemini</option>
+            <option value="ollama">Ollama (lokal)</option>
           </Select>
         </Field>
 
@@ -471,15 +485,20 @@ function AiSettingsCard({ slug }: { slug: string }) {
         {custom ? (
           <>
             <Field
-              label="API key"
+              label={isOllama ? tr('API key (opsional)', 'API key (optional)') : 'API key'}
               className="sm:col-span-2"
               hint={
-                data.settings.hasKey
+                isOllama
                   ? tr(
-                      `Tersimpan (${data.settings.keyHint}). Kosongkan untuk mempertahankan kunci lama.`,
-                      `Saved (${data.settings.keyHint}). Leave blank to keep the existing key.`,
+                      'Opsional untuk Ollama lokal. Kosongkan bila server tidak memakai autentikasi.',
+                      'Optional for local Ollama. Leave blank if the server does not use authentication.',
                     )
-                  : tr('Disimpan terenkripsi di server.', 'Stored encrypted on the server.')
+                  : data.settings.hasKey
+                    ? tr(
+                        `Tersimpan (${data.settings.keyHint}). Kosongkan untuk mempertahankan kunci lama.`,
+                        `Saved (${data.settings.keyHint}). Leave blank to keep the existing key.`,
+                      )
+                    : tr('Disimpan terenkripsi di server.', 'Stored encrypted on the server.')
               }
             >
               <Input
@@ -499,16 +518,41 @@ function AiSettingsCard({ slug }: { slug: string }) {
             </Field>
             <Field
               label={tr('Base URL (opsional)', 'Base URL (optional)')}
-              hint={tr('Untuk gateway/proxy atau Ollama: http://localhost:11434/v1', 'For a gateway/proxy or Ollama: http://localhost:11434/v1')}
+              hint={
+                isOllama
+                  ? tr('Contoh: http://localhost:11434 (tanpa /v1).', 'Example: http://localhost:11434 (without /v1).')
+                  : tr('Untuk gateway/proxy atau Ollama: http://localhost:11434/v1', 'For a gateway/proxy or Ollama: http://localhost:11434/v1')
+              }
             >
               <Input
                 value={form.baseUrl}
                 onChange={(e) => setForm((prev) => ({ ...prev, baseUrl: e.target.value }))}
-                placeholder="https://api.openai.com/v1"
+                placeholder={isOllama ? 'http://localhost:11434' : 'https://api.openai.com/v1'}
               />
             </Field>
           </>
         ) : null}
+
+        <label className="flex items-start gap-2 text-xs font-semibold text-ink-700 sm:col-span-2">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={form.autoGrade}
+            onChange={(e) => setForm((prev) => ({ ...prev, autoGrade: e.target.checked }))}
+          />
+          <span>
+            {tr(
+              'Nilai esai otomatis dengan AI saat peserta mengumpulkan',
+              'Auto-grade essays with AI when a student submits',
+            )}
+            <span className="mt-0.5 block font-normal text-ink-400">
+              {tr(
+                'Hanya berlaku bila AI aktif (kunci sendiri atau platform). Jawaban yang gagal dinilai AI tetap menunggu penilaian guru.',
+                'Only applies when AI is active (own key or platform). Answers that fail AI grading still wait for a teacher.',
+              )}
+            </span>
+          </span>
+        </label>
       </div>
 
       {testResult ? (

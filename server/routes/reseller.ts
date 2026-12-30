@@ -54,6 +54,7 @@ import { newId, newToken } from '../lib/ids'
 import { normalizeAffiliateCode } from '../services/affiliate'
 import { tenantAnalytics } from '../services/analytics'
 import { examItemAnalysis, itemAnalysisCsv } from '../services/item-analysis'
+import { examAiComparison } from '../services/ai-compare'
 import { loadExamDocuments } from '../services/exam-documents'
 import {
   CertificateTemplateError,
@@ -230,6 +231,15 @@ resellerRoutes.get('/analytics/items/export', async (c) => {
     'Content-Type': 'text/csv; charset=utf-8',
     'Content-Disposition': `attachment; filename="analisis-butir-${result.exam.id}.csv"`,
   })
+})
+
+resellerRoutes.get('/analytics/ai-compare', async (c) => {
+  const tenant = tenantOf(c)
+  const examId = c.req.query('examId')
+  if (!examId) return c.json({ error: 'examId wajib diisi' }, 400)
+  const result = await examAiComparison(tenant.id, examId)
+  if (!result) return c.json({ error: 'Ujian tidak ditemukan' }, 404)
+  return c.json({ examId, ...result, items: result.items.slice(0, 200) })
 })
 
 /* ------------------------------ siswa ------------------------------ */
@@ -2001,6 +2011,7 @@ resellerRoutes.get('/attempts/:id', async (c) => {
       response: answer?.responseJson ?? null,
       isCorrect: answer?.isCorrect ?? null,
       scoreRaw: answer?.scoreRaw ?? null,
+      gradedBy: answer?.gradedBy ?? null,
       points: item.pointsSnapshot,
       explanation: question.explanation,
     })),
@@ -2161,11 +2172,12 @@ resellerRoutes.put('/ai-settings', async (c) => {
   const user = c.get('user')!
   const body = z
     .object({
-      provider: z.enum(['inherit', 'openai-compatible', 'anthropic', 'gemini']),
+      provider: z.enum(['inherit', 'openai-compatible', 'anthropic', 'gemini', 'ollama']),
       apiKey: z.string().max(500).optional(),
       model: z.string().max(120).optional(),
       baseUrl: z.string().max(300).optional(),
       monthlyLimit: z.number().int().min(0).max(1_000_000).optional(),
+      autoGrade: z.boolean().optional(),
     })
     .parse(await c.req.json())
   try {

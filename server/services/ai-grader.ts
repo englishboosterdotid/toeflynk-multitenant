@@ -11,7 +11,7 @@
  * penilaian, dan teks jawaban.
  */
 
-export type AiProviderName = 'openai-compatible' | 'anthropic' | 'gemini'
+export type AiProviderName = 'openai-compatible' | 'anthropic' | 'gemini' | 'ollama'
 export type AiProviderSetting = AiProviderName | 'off'
 export type EssayLanguage = 'id' | 'en'
 
@@ -59,12 +59,14 @@ const DEFAULT_MODEL: Record<AiProviderName, string> = {
   'openai-compatible': 'gpt-4o-mini',
   anthropic: 'claude-3-5-haiku-latest',
   gemini: 'gemini-2.0-flash',
+  ollama: 'llama3.1',
 }
 
 const DEFAULT_BASE_URL: Record<AiProviderName, string> = {
   'openai-compatible': 'https://api.openai.com/v1',
   anthropic: 'https://api.anthropic.com',
   gemini: 'https://generativelanguage.googleapis.com',
+  ollama: 'http://localhost:11434',
 }
 
 function normalizeProvider(raw: string, hasKey: boolean): AiProviderSetting {
@@ -75,6 +77,7 @@ function normalizeProvider(raw: string, hasKey: boolean): AiProviderSetting {
   }
   if (value === 'anthropic' || value === 'claude') return 'anthropic'
   if (value === 'gemini' || value === 'google') return 'gemini'
+  if (value === 'ollama') return 'ollama'
   // Tanpa AI_PROVIDER, keberadaan API key dianggap memilih openai-compatible.
   if (!value) return hasKey ? 'openai-compatible' : 'off'
   return 'off'
@@ -93,7 +96,8 @@ export function readAiConfig(env: Record<string, string | undefined> = process.e
 }
 
 export function isAiConfigured(config: AiConfig): config is AiConfig & { provider: AiProviderName } {
-  return config.provider !== 'off' && config.apiKey.length > 0
+  // Ollama lokal tidak butuh API key; provider lain wajib punya key.
+  return config.provider !== 'off' && (config.provider === 'ollama' || config.apiKey.length > 0)
 }
 
 export function aiConfigured(env: Record<string, string | undefined> = process.env): boolean {
@@ -243,6 +247,27 @@ function buildProviderRequest(
     }
   }
 
+  if (provider === 'ollama') {
+    // API native Ollama: /api/chat. Terima base URL dengan atau tanpa akhiran /v1.
+    const base = config.baseUrl.replace(/\/v1$/, '')
+    const headers: Record<string, string> = { 'content-type': 'application/json' }
+    if (config.apiKey) headers.authorization = `Bearer ${config.apiKey}`
+    return {
+      url: `${base}/api/chat`,
+      headers,
+      body: {
+        model: config.model,
+        stream: false,
+        format: 'json',
+        options: { temperature: 0.2 },
+        messages: [
+          { role: 'system', content: prompt.system },
+          { role: 'user', content: prompt.user },
+        ],
+      },
+    }
+  }
+
   return {
     url: `${config.baseUrl}/v1beta/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`,
     headers: { 'content-type': 'application/json' },
@@ -268,6 +293,10 @@ export function extractProviderText(provider: AiProviderName, data: any): string
       .filter((block: any) => block?.type === 'text' && typeof block.text === 'string')
       .map((block: any) => block.text)
       .join('\n')
+  }
+  if (provider === 'ollama') {
+    const content = data?.message?.content
+    return typeof content === 'string' ? content : ''
   }
   const parts = data?.candidates?.[0]?.content?.parts
   if (!Array.isArray(parts)) return ''

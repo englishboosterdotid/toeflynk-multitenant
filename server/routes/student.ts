@@ -50,6 +50,7 @@ import { formatScore, scoreAttempt, type ScoringBand } from '../services/scoring
 import { levelFor } from '../services/conversion'
 import { notifyTenantStaff } from '../services/notifications'
 import { listProctorUpdates } from '../services/proctoring'
+import { autoGradeAttempt } from '../services/ai-autograde'
 import { redeemVoucher } from '../services/vouchers'
 import { checkExamAccess } from '../services/exam-access'
 import { triggerWebhooks } from '../services/webhooks-out'
@@ -1298,7 +1299,7 @@ async function attemptPayload(attempt: typeof attempts.$inferSelect, includeToke
   }
 }
 
-export async function finalizeAttempt(attemptId: string, opts: { force?: boolean } = {}) {
+export async function finalizeAttempt(attemptId: string, opts: { force?: boolean; skipAutoGrade?: boolean } = {}) {
   const [attempt] = await db.select().from(attempts).where(eq(attempts.id, attemptId)).limit(1)
   if (!attempt) throw new Error('Attempt tidak ditemukan')
   if (attempt.status !== 'in_progress' && !opts.force) return resultPayload(attemptId)
@@ -1405,6 +1406,14 @@ export async function finalizeAttempt(attemptId: string, opts: { force?: boolean
 
   if (!outcome.needsManualGrading && (outcome.total != null || outcome.band != null)) {
     await issueCertificate(attemptId).catch((err) => console.error('[certificate]', err))
+  }
+
+  // Auto-grade esai opsional (BYOK/env tenant). Dijalankan di latar belakang agar
+  // pengumpulan tidak tertahan; hanya pada transisi pertama dari in_progress.
+  if (outcome.needsManualGrading && !opts.skipAutoGrade && attempt.status === 'in_progress') {
+    void autoGradeAttempt(attemptId, (id) => finalizeAttempt(id, { force: true, skipAutoGrade: true })).catch((err) =>
+      console.error('[ai-autograde]', err),
+    )
   }
 
   return resultPayload(attemptId)

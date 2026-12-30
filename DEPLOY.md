@@ -356,17 +356,20 @@ Catatan: kunci produksi harus berbeda dari kunci lokal. Mengganti kunci membuat 
 Saran skor esai memakai provider eksternal yang kompatibel. Tanpa konfigurasi, fitur nonaktif (tombol "Sarankan skor AI" mengembalikan HTTP 503) dan penilaian manual tetap berjalan seperti biasa. `/api/health` melaporkan `ai: "configured"` atau `ai: "off"`.
 
 ```ini
-# off | openai-compatible | anthropic | gemini
+# off | openai-compatible | anthropic | gemini | ollama
 AI_PROVIDER=openai-compatible
 AI_API_KEY=sk-...
 AI_MODEL=gpt-4o-mini
-# Opsional: gateway/proxy sendiri, atau Ollama lokal (http://localhost:11434/v1)
+# Opsional: gateway/proxy sendiri, atau Ollama lokal (http://localhost:11434)
 AI_BASE_URL=
 ```
 
 - `openai-compatible` cocok untuk OpenAI, OpenRouter, Groq, vLLM, dan Ollama (`/v1`).
+- `ollama` memakai API native `/api/chat` (default `http://localhost:11434`, model `llama3.1`, tanpa API key; base URL berakhiran `/v1` otomatis dirapikan). Cocok untuk server inferensi lokal tanpa data keluar.
 - Env di atas adalah **fallback platform**. Setiap tenant dapat memakai kunci sendiri (BYOK) lewat **Pengaturan** di panel admin (`/:slug/admin/pengaturan` → kartu "Penilaian esai AI"): pilih provider, isi API key, model/base URL opsional, dan batas saran per bulan (0 = tanpa batas). Kunci tenant disimpan terenkripsi (AES-256-GCM, kunci turunan `SESSION_SECRET`) di tabel `tenant_ai_settings`, tidak pernah dikembalikan ke browser, dan audit tidak memuat nilainya. Mengganti `SESSION_SECRET` membuat kunci tenant lama tidak terbaca — minta tenant mengisi ulang.
 - Tombol "Uji koneksi" mengirim satu contoh esai pendek dan tidak dihitung sebagai pemakaian. Batas bulanan dihitung dari event `ai_suggestion` dan mengembalikan HTTP 429 (`ai_limit_reached`) bila terlampaui.
+- **Auto-grade esai (opsional, default mati)**: centang "Nilai esai otomatis dengan AI saat peserta mengumpulkan" di kartu Pengaturan. Saat peserta submit, esai bernilai AI di latar belakang (`gradedBy = 'ai'`, `scoreRaw = band × 10`), lalu skor total/status/sertifikat dihitung ulang. Bila AI gagal atau kuota bulanan habis, butir dibiarkan kosong dan tetap menunggu penilaian guru; jawaban yang sudah dinilai tidak ditimpa. Tercatat sebagai event `ai_auto_grade` + audit `attempt.ai_auto_grade`.
+- **Laporan banding AI vs guru**: menu Analitik → pilih ujian → kartu "Saran AI vs nilai guru" (`GET /api/t/:slug/admin/analytics/ai-compare?examId=`) menampilkan jumlah saran, rata-rata selisih band absolut, persentase selisih ≤ 0,5 band, dan daftar butir dengan selisih terbesar. Pembanding adalah nilai akhir yang disimpan guru; jawaban yang masih dinilai AI dihitung terpisah.
 - Provider hanya menerima stem soal, pembahasan/pedoman penilaian, dan teks jawaban peserta — tanpa nama/email peserta.
 - Saran AI **tidak** mengubah nilai tersimpan. Guru tetap menekan "Beri nilai" untuk menyimpan; setiap saran dicatat di `attempt_events` (`ai_suggestion`) dan `audit_log` (`attempt.ai_suggest`).
 - Restart aplikasi setelah mengubah env, lalu cek `GET /api/health`.

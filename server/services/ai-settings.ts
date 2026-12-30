@@ -23,7 +23,7 @@ import {
   type EssayLanguage,
 } from './ai-grader'
 
-export const AI_PROVIDERS = ['openai-compatible', 'anthropic', 'gemini'] as const
+export const AI_PROVIDERS = ['openai-compatible', 'anthropic', 'gemini', 'ollama'] as const
 export type AiSettingsProvider = 'inherit' | AiProviderName
 
 export class AiSettingsError extends Error {
@@ -85,7 +85,9 @@ export interface TenantConfigRow {
 
 /** Konfigurasi BYOK tenant dari baris DB; null bila tidak lengkap / inherit. */
 export function tenantConfigFromRow(row: TenantConfigRow | null): AiConfig | null {
-  if (!row || row.provider === 'inherit' || !row.apiKey.trim()) return null
+  if (!row || row.provider === 'inherit') return null
+  // Ollama lokal tidak membutuhkan API key; provider lain wajib.
+  if (row.provider !== 'ollama' && !row.apiKey.trim()) return null
   const cfg = readAiConfig({
     AI_PROVIDER: row.provider,
     AI_API_KEY: row.apiKey,
@@ -113,15 +115,17 @@ export interface TenantAiSettingsInput {
   model?: string
   baseUrl?: string
   monthlyLimit?: number
+  autoGrade?: boolean
 }
 
 export interface NormalizedAiSettings {
   provider: AiSettingsProvider
-  /** Plaintext key baru, atau null saat inherit. */
+  /** Plaintext key baru, atau null saat inherit / ollama tanpa key. */
   apiKey: string | null
   model: string | null
   baseUrl: string | null
   monthlyLimit: number
+  autoGrade: boolean
 }
 
 export function normalizeAiSettingsInput(input: TenantAiSettingsInput, existingKey = ''): NormalizedAiSettings {
@@ -130,13 +134,16 @@ export function normalizeAiSettingsInput(input: TenantAiSettingsInput, existingK
     throw new AiSettingsError('Provider AI tidak dikenal.', 400)
   }
   const monthlyLimit = Math.min(1_000_000, Math.max(0, Math.trunc(input.monthlyLimit ?? 0)))
+  const autoGrade = Boolean(input.autoGrade)
 
   if (provider === 'inherit') {
-    return { provider, apiKey: null, model: null, baseUrl: null, monthlyLimit }
+    return { provider, apiKey: null, model: null, baseUrl: null, monthlyLimit, autoGrade }
   }
 
   const apiKey = (input.apiKey ?? '').trim() || existingKey.trim()
-  if (apiKey.length < 4) throw new AiSettingsError('API key wajib diisi (minimal 4 karakter).', 400)
+  if (provider !== 'ollama' && apiKey.length < 4) {
+    throw new AiSettingsError('API key wajib diisi (minimal 4 karakter).', 400)
+  }
   if (apiKey.length > 500) throw new AiSettingsError('API key terlalu panjang.', 400)
 
   const model = (input.model ?? '').trim() || null
@@ -148,7 +155,7 @@ export function normalizeAiSettingsInput(input: TenantAiSettingsInput, existingK
     if (!/^https?:\/\//i.test(baseUrl)) throw new AiSettingsError('Base URL harus diawali http:// atau https://', 400)
   }
 
-  return { provider, apiKey, model, baseUrl, monthlyLimit }
+  return { provider, apiKey, model, baseUrl, monthlyLimit, autoGrade }
 }
 
 /* --------------------------------- DB akses --------------------------------- */
@@ -216,6 +223,7 @@ export async function aiSettingsView(tenantId: string, env: Record<string, strin
       model: row?.model ?? '',
       baseUrl: row?.baseUrl ?? '',
       monthlyLimit: limit,
+      autoGrade: row?.autoGrade ?? false,
     },
     effective: {
       source: resolved.source,
@@ -242,7 +250,11 @@ export async function saveTenantAiSettings(tenantId: string, input: TenantAiSett
   const existing = await getTenantAiRow(tenantId)
   const existingKey = existing?.provider === 'inherit' ? '' : decryptSecret(existing?.apiKeyEnc ?? null)
   const normalized = normalizeAiSettingsInput(
-    { ...input, monthlyLimit: input.monthlyLimit ?? existing?.monthlyLimit ?? 0 },
+    {
+      ...input,
+      monthlyLimit: input.monthlyLimit ?? existing?.monthlyLimit ?? 0,
+      autoGrade: input.autoGrade ?? existing?.autoGrade ?? false,
+    },
     existingKey,
   )
   const encrypted = normalized.apiKey ? encryptSecret(normalized.apiKey) : null
@@ -255,6 +267,7 @@ export async function saveTenantAiSettings(tenantId: string, input: TenantAiSett
     model: normalized.model,
     baseUrl: normalized.baseUrl,
     monthlyLimit: normalized.monthlyLimit,
+    autoGrade: normalized.autoGrade,
     updatedBy: actorId ?? null,
     updatedAt: now,
   }
@@ -269,6 +282,7 @@ export async function saveTenantAiSettings(tenantId: string, input: TenantAiSett
         model: values.model,
         baseUrl: values.baseUrl,
         monthlyLimit: values.monthlyLimit,
+        autoGrade: values.autoGrade,
         updatedBy: values.updatedBy,
         updatedAt: values.updatedAt,
       },
@@ -285,6 +299,7 @@ export async function saveTenantAiSettings(tenantId: string, input: TenantAiSett
       model: normalized.model,
       baseUrl: normalized.baseUrl,
       monthlyLimit: normalized.monthlyLimit,
+      autoGrade: normalized.autoGrade,
       keyChanged: Boolean(input.apiKey?.trim()),
       hasKey: Boolean(normalized.apiKey),
     },
