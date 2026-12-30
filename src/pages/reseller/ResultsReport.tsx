@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Download, Printer } from 'lucide-react'
+import { ArrowLeft, Download, FileText, Printer } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Badge, Spinner, StatusBadge } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -154,6 +154,12 @@ export default function ResellerResultsReport() {
           <a href={`/api/t/${slug}/admin/results/export${exportQuery}`} className="btn-ghost px-3 py-1.5 text-xs" download>
             <Download size={14} /> {tr('Ekspor CSV', 'Export CSV')}
           </a>
+          <Link
+            to={`/${slug}/admin/dokumen${examId ? `?examId=${examId}` : ''}`}
+            className="btn-ghost px-3 py-1.5 text-xs"
+          >
+            <FileText size={14} /> {tr('Dokumen ujian', 'Exam documents')}
+          </Link>
           <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={() => window.print()}>
             <Printer size={14} /> {tr('Cetak / Simpan PDF', 'Print / Save PDF')}
           </button>

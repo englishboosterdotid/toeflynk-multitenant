@@ -53,6 +53,7 @@ import { newId, newToken } from '../lib/ids'
 import { normalizeAffiliateCode } from '../services/affiliate'
 import { tenantAnalytics } from '../services/analytics'
 import { examItemAnalysis, itemAnalysisCsv } from '../services/item-analysis'
+import { loadExamDocuments } from '../services/exam-documents'
 import {
   CertificateTemplateError,
   getCertificateTemplate,
@@ -1341,6 +1342,14 @@ resellerRoutes.get('/templates', async (c) => {
     .where(eq(examTemplates.status, 'active'))
     .orderBy(asc(examTemplates.examType), desc(examTemplates.version))
   return c.json({ templates: rows })
+})
+
+/** Dokumen administrasi ujian: kartu ujian, daftar hadir, berita acara. */
+resellerRoutes.get('/exams/:examId/documents', async (c) => {
+  const tenant = tenantOf(c)
+  const result = await loadExamDocuments(tenant.id, c.req.param('examId'))
+  if (!result) return c.json({ error: 'Ujian tidak ditemukan' }, 404)
+  return c.json(result)
 })
 
 resellerRoutes.get('/exams', async (c) => {

@@ -27,6 +27,7 @@ const PracticePage = lazy(() => import('./pages/student/PracticePage'))
 const StudentRefund = lazy(() => import('./pages/student/RefundPage'))
 const ResellerOverview = lazy(() => import('./pages/reseller/Overview'))
 const ResellerAnalytics = lazy(() => import('./pages/reseller/Analytics'))
+const ResellerExamDocuments = lazy(() => import('./pages/reseller/ExamDocuments'))
 const ResellerExams = lazy(() => import('./pages/reseller/Exams'))
 const ResellerPackages = lazy(() => import('./pages/reseller/Packages'))
 const ResellerPromos = lazy(() => import('./pages/reseller/Promos'))
@@ -489,6 +490,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerResultsReport />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/dokumen"
+          element={
+            <RequireStaff>
+              <ResellerExamDocuments />
             </RequireStaff>
           }
         />
