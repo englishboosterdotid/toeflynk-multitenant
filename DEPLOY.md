@@ -524,6 +524,35 @@ Lakukan di jam sepi. Prinsipnya: **database & container lama tidak diubah**, seh
 7. **Rollback**: kembalikan nginx/DNS ke `127.0.0.1:3000`. Data yang masuk ke database baru selama cutover tidak ikut kembali — catat order/attempt baru bila perlu dimigrasi ulang manual.
 8. **Setelah stabil**: arsipkan dump DB lama, hentikan container lama, dan perbarui `PUBLIC_BASE_URL`/callback bila domain berubah.
 
+### Peralatan cutover otomatis
+
+Langkah di atas sudah dibungkus jadi skrip + compose terpisah (tanpa nginx container — host nginx yang sudah ada tetap jadi reverse proxy):
+
+| File | Isi |
+| --- | --- |
+| `docker-compose.cutover.yml` | Stack baru: `db` (postgres:18, hanya internal) + `app` (bind `127.0.0.1:3002`), project `toeflynk-new`, volume `toeflynk_new_*` terpisah dari stack lama |
+| `deploy/nginx/toeflynk-new.conf.example` | Server block host nginx untuk `toeflynk.com`/`www` → `127.0.0.1:3002`, sertifikat Cloudflare Origin yang sudah ada, real_ip CF, gzip, cache `/assets/` |
+| `scripts/cutover.sh` | Backup DB lama → restore dump sebagai `toeflynk_legacy` di Postgres baru → `cli.js migrate` → `migrate-legacy.js` → start app → health + preflight + pembandingan jumlah baris → checklist uji manual |
+| `scripts/rollback.sh` | Stop stack baru, start kembali `toeflynk-app/db/redis` lama, instruksi nginx kembali ke 3000 |
+
+Urutan eksekusi di VPS (dari root repo):
+
+```bash
+cp .env.example .env && $EDITOR .env      # POSTGRES_PASSWORD, SESSION_SECRET, CERT_HMAC_SECRET,
+                                          # PUBLIC_BASE_URL=https://toeflynk.com, kunci Midtrans/Resend/R2/VAPID
+./scripts/cutover.sh --dry-run            # migrasi data diuji tanpa menulis, app tidak distart
+./scripts/cutover.sh                      # migrasi penuh; app baru hidup di 127.0.0.1:3002,
+                                          # traffic lama di 3000 BELUM dipindah
+# … jalankan checklist uji yang dicetak skrip (login, siklus ujian, /verify, checkout) …
+./scripts/cutover.sh --stop-old           # pindah traffic: pasang server block baru + stop stack lama
+```
+
+- Skrip tidak pernah menghapus container/volume lama; `--stop-old` hanya `docker stop`. Rollback kapan pun: `./scripts/rollback.sh` (data baru di volume `toeflynk_new_*` tetap utuh).
+- Dump lama otomatis dibuat ke `/var/backups/toeflynk-cutover/` (atur lewat `CUTOVER_BACKUP_DIR`) — **salin ke luar server** sebelum lanjut.
+- `PAYMENT_PROVIDER=mock` ditolak skrip sebagai pengaman; env di `.env` yang kosong menyebabkan exit sebelum ada perubahan apa pun.
+- Jumlah baris sebelum/sesudah (`User`, `Order`, `ExamSession`, `ExamResult`, `StudentExamCredit` vs `users`, `orders`, `attempts`, `legacy_verify_links`) dicetak dan disimpan di `$BACKUP_DIR/old-counts-*.txt` untuk dicocokkan.
+- Server block nginx sengaja disiapkan sebelum cutover: pasang di `sites-available` saja dulu, tukar symlink hanya saat langkah `--stop-old` (atau manual), sehingga rollback nginx = tukar symlink balik.
+
 Yang perlu dikomunikasikan ke seller/siswa: siswa memakai **Lupa kata sandi** (password lama tidak dimigrasi), alamat panel berubah dari `/user` & `/student` menjadi `/<slug>/admin` & `/<slug>/app`, serta produk non-simulasi (kursus/e-book/workshop/coaching) tidak ikut dimigrasi.
 
 ## SEO & Blog (platform dan tenant)
