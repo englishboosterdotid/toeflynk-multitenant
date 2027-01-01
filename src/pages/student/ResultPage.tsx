@@ -59,11 +59,14 @@ export default function ResultPage() {
   if (!data) return <div className="p-10 text-center text-sm text-ink-500">{t('result.notFound')}</div>
 
   const isIelts = data.attempt.examType === 'ielts_academic'
+  const isMarlins = data.attempt.examType === 'marlins'
   const kkmLabel =
     data.kkm.passingScore != null
       ? isIelts
         ? (data.kkm.passingScore / 10).toFixed(1)
-        : String(data.kkm.passingScore)
+        : isMarlins
+          ? `${data.kkm.passingScore}%`
+          : String(data.kkm.passingScore)
       : null
 
   return (
@@ -90,9 +93,19 @@ export default function ResultPage() {
           <div className="bg-ink-900 px-6 py-7 text-white">
             <p className="text-xs font-semibold uppercase tracking-wider text-white/50">{data.attempt.examTitle}</p>
             <p className="mt-3 text-5xl font-extrabold">
-              {isIelts ? (data.attempt.band != null ? (data.attempt.band / 10).toFixed(1) : '—') : (data.attempt.totalScore ?? '—')}
+              {isIelts
+                ? data.attempt.band != null
+                  ? (data.attempt.band / 10).toFixed(1)
+                  : '—'
+                : data.attempt.totalScore != null
+                  ? isMarlins
+                    ? `${data.attempt.totalScore}%`
+                    : data.attempt.totalScore
+                  : '—'}
             </p>
-            <p className="mt-1 text-xs text-white/60">{isIelts ? t('result.band') : t('result.totalScore')}</p>
+            <p className="mt-1 text-xs text-white/60">
+              {isIelts ? t('result.band') : isMarlins ? 'Persentase' : t('result.totalScore')}
+            </p>
             {data.level ? (
               <div className="mt-3">
                 <span className="inline-flex items-center rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-bold text-white">

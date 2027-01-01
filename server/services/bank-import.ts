@@ -3,7 +3,8 @@ import { db } from '../db/client'
 import { partFamilies, questionBank, questionGroups } from '../db/schema'
 import { newId } from '../lib/ids'
 import { cell, parseTable, type CsvTable, type CsvRow } from '../lib/csv'
-import type { Option } from '../../shared/types'
+import { formatMatchingPair, parseClozeStem } from '../../shared/questions'
+import type { Option, QuestionExtra, QuestionType } from '../../shared/types'
 
 /**
  * CSV → question bank importer.
@@ -19,7 +20,12 @@ import type { Option } from '../../shared/types'
  *   option_a..h     option texts (A–H)
  *   options         alternative single column, "A: text | B: text"
  *   correct*        "A" or "A,C" or "1" (1-based index)
- *   type            mc (default) | multi
+ *   type            mc (default) | multi | matching | cloze | ordering | essay | speaking
+ *                   - matching : option_a..h = kolom kiri, match_a..h = kolom kanan, correct = "A:C,B:A"
+ *                   - cloze    : stem memuat rumpang [[1]], [[2]]; option_a..h = bank kata (opsional);
+ *                                correct = kunci bank per rumpang, atau teks jawaban dipisah "|"
+ *                   - ordering : option_a..h = butir; correct = urutan kunci, mis. "C,A,B"
+ *   match_a..h      kolom kanan untuk soal matching
  *   group           group key — rows sharing it share one stimulus
  *   group_title     heading shown above the stimulus
  *   group_body      passage text
@@ -73,6 +79,47 @@ function optionList(table: CsvTable, row: CsvRow): Option[] {
     })
 }
 
+function matchOptionList(table: CsvTable, row: CsvRow): Option[] {
+  return OPTION_KEYS.map((key) => ({
+    key: key.toUpperCase(),
+    text: cell(table, row, `match_${key}`),
+  })).filter((opt) => opt.text !== '')
+}
+
+function matchingPairs(raw: string, left: Option[], right: Option[]): string[] {
+  if (!raw) return []
+  return raw
+    .split(/[,;|]/)
+    .map((token) => token.trim())
+    .filter(Boolean)
+    .map((token) => {
+      const parts = token.split(/[:=]/).map((part) => part.trim().toUpperCase())
+      if (parts.length !== 2) return token.toUpperCase()
+      return formatMatchingPair(parts[0], parts[1])
+    })
+    .filter((pair) => {
+      const [leftKey, rightKey] = pair.split(':')
+      return left.some((opt) => opt.key === leftKey) && right.some((opt) => opt.key === rightKey)
+    })
+}
+
+function clozeCorrectList(raw: string, options: Option[]): string[] {
+  if (!raw) return []
+  return raw
+    .split(/[|;]/)
+    .map((token) => token.trim())
+    .filter(Boolean)
+    .map((token) => {
+      if (!options.length) return token
+      if (/^\d+$/.test(token)) return options[Number(token) - 1]?.key ?? token
+      const upper = token.toUpperCase()
+      const byKey = options.find((opt) => opt.key.toUpperCase() === upper)
+      if (byKey) return byKey.key
+      const byText = options.find((opt) => opt.text.trim().toLowerCase() === token.toLowerCase())
+      return byText ? byText.key : token
+    })
+}
+
 function correctList(raw: string, options: Option[]): string[] {
   if (!raw) return []
   return raw
@@ -87,6 +134,10 @@ function correctList(raw: string, options: Option[]): string[] {
       }
       return token.toUpperCase()
     })
+}
+
+function orderingCorrectList(raw: string, options: Option[]): string[] {
+  return correctList(raw, options)
 }
 
 function tagList(raw: string): string[] {
@@ -127,6 +178,7 @@ export async function importQuestionCsv(
     stem: string
     options: Option[]
     correct: string[]
+    extra: QuestionExtra | null
     type: string
     audioUrl: string | null
     imageUrl: string | null
@@ -165,8 +217,24 @@ export async function importQuestionCsv(
     }
 
     const type = (cell(table, row, 'type') || 'mc').toLowerCase()
+    const knownTypes = ['mc', 'multi', 'matching', 'cloze', 'ordering', 'essay', 'speaking']
+    if (!knownTypes.includes(type)) {
+      issues.push({ line: row.line, family: code, message: `Tipe soal "${type}" tidak dikenal` })
+      continue
+    }
     const opts = optionList(table, row)
-    const correct = correctList(cell(table, row, 'correct'), opts)
+    const rightOpts = type === 'matching' ? matchOptionList(table, row) : []
+    const rawCorrect = cell(table, row, 'correct')
+    const correct =
+      type === 'cloze'
+        ? clozeCorrectList(rawCorrect, opts)
+        : type === 'matching'
+          ? matchingPairs(rawCorrect, opts, rightOpts)
+          : type === 'ordering'
+            ? orderingCorrectList(rawCorrect, opts)
+            : type === 'essay' || type === 'speaking'
+              ? []
+              : correctList(rawCorrect, opts)
 
     if (type === 'mc' && opts.length < 2) {
       issues.push({ line: row.line, family: code, message: 'Soal pilihan ganda butuh minimal 2 opsi (option_a, option_b, …)' })
@@ -176,7 +244,43 @@ export async function importQuestionCsv(
       issues.push({ line: row.line, family: code, message: 'Soal pilihan ganda butuh tepat 1 jawaban benar di kolom "correct"' })
       continue
     }
-    if (correct.some((key) => !opts.some((opt) => opt.key === key))) {
+    if (type === 'multi' && (opts.length < 2 || correct.length < 1)) {
+      issues.push({ line: row.line, family: code, message: 'Soal multi jawaban butuh minimal 2 opsi dan 1 kunci benar' })
+      continue
+    }
+    if (type === 'matching') {
+      if (opts.length < 2 || rightOpts.length < 2) {
+        issues.push({ line: row.line, family: code, message: 'Soal menjodohkan butuh minimal 2 kolom kiri (option_a…) dan 2 kolom kanan (match_a…)' })
+        continue
+      }
+      if (correct.length !== opts.length) {
+        issues.push({ line: row.line, family: code, message: `Jumlah pasangan (${correct.length}) harus sama dengan jumlah kolom kiri (${opts.length})` })
+        continue
+      }
+    }
+    if (type === 'cloze') {
+      const blanks = parseClozeStem(stem).blanks
+      if (blanks < 1) {
+        issues.push({ line: row.line, family: code, message: 'Soal cloze butuh rumpang [[1]], [[2]], … di kolom "stem"' })
+        continue
+      }
+      if (correct.length !== blanks) {
+        issues.push({ line: row.line, family: code, message: `Jumlah jawaban (${correct.length}) harus sama dengan jumlah rumpang (${blanks})` })
+        continue
+      }
+    }
+    if (type === 'ordering') {
+      if (opts.length < 2) {
+        issues.push({ line: row.line, family: code, message: 'Soal urutan butuh minimal 2 butir (option_a, option_b, …)' })
+        continue
+      }
+      const unique = new Set(correct)
+      if (correct.length !== opts.length || unique.size !== opts.length || correct.some((key) => !opts.some((opt) => opt.key === key))) {
+        issues.push({ line: row.line, family: code, message: 'Kolom "correct" harus memuat semua kunci opsi tepat satu kali (urutan benar)' })
+        continue
+      }
+    }
+    if (type !== 'matching' && type !== 'cloze' && type !== 'ordering' && type !== 'essay' && type !== 'speaking' && correct.some((key) => !opts.some((opt) => opt.key === key))) {
       issues.push({ line: row.line, family: code, message: `Kunci jawaban (${correct.join(',')}) tidak ada di daftar opsi` })
       continue
     }
@@ -208,6 +312,7 @@ export async function importQuestionCsv(
       stem,
       options: opts,
       correct,
+      extra: type === 'matching' ? { right: rightOpts } : null,
       type,
       audioUrl: cell(table, row, 'audio_url') || null,
       imageUrl: cell(table, row, 'image_url') || null,
@@ -253,10 +358,11 @@ export async function importQuestionCsv(
       id: newId('qst'),
       familyId: question.familyId,
       groupId: question.groupKey ? groupIdByKey.get(`${question.familyId}::${question.groupKey}`) ?? null : null,
-      type: question.type as 'mc' | 'multi',
+      type: question.type as QuestionType,
       stem: question.stem,
       optionsJson: question.options,
       correctJson: question.correct,
+      extraJson: question.extra,
       audioUrl: question.audioUrl,
       imageUrl: question.imageUrl,
       difficulty: question.difficulty,

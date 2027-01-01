@@ -3,11 +3,22 @@ import { ArrowRight, CheckCircle2, Dumbbell, RotateCcw, XCircle } from 'lucide-r
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Alert, Badge, Button, EmptyState, Spinner } from '../../components/ui'
+import { ClozeInput, MatchingInput, OrderingInput } from '../../components/QuestionAnswer'
 import { StudentShell } from '../../layouts/StudentShell'
 import { api, ApiError } from '../../lib/api'
+import { answerComplete, initialOrderingKeys, parseMatchingPairs } from '../../../shared/questions'
+
+const initialSelected = (question?: PracticeQuestion) =>
+  question?.type === 'ordering' ? initialOrderingKeys({ optionsJson: question.options }) : []
 
 const examLabel = (type: string) =>
-  type === 'toefl_itp' ? 'TOEFL ITP' : type === 'toeic_lr' ? 'TOEIC L&R' : 'IELTS Academic'
+  type === 'toefl_itp'
+    ? 'TOEFL ITP'
+    : type === 'toeic_lr'
+      ? 'TOEIC L&R'
+      : type === 'marlins'
+        ? 'Marlins'
+        : 'IELTS Academic'
 
 interface PracticeSet {
   id: string
@@ -20,9 +31,10 @@ interface PracticeSet {
 
 interface PracticeQuestion {
   id: string
-  type: 'mc' | 'multi' | 'essay' | 'speaking'
+  type: 'mc' | 'multi' | 'essay' | 'speaking' | 'matching' | 'cloze' | 'ordering'
   stem: string
   options: { key: string; text: string }[]
+  extra?: { right?: { key: string; text: string }[] } | null
   audioUrl: string | null
   imageUrl: string | null
   difficulty: string
@@ -34,12 +46,36 @@ interface AnswerResult {
   explanation: string | null
 }
 
+function correctSummary(question: PracticeQuestion, correctKeys: string[]): string {
+  const optionText = new Map(question.options.map((option) => [option.key, option.text]))
+  if (question.type === 'matching') {
+    const rightText = new Map((question.extra?.right ?? []).map((option) => [option.key, option.text]))
+    const pairs = parseMatchingPairs(correctKeys)
+    return Object.entries(pairs)
+      .map(([left, right]) => `${optionText.get(left) ?? left} → ${rightText.get(right) ?? right}`)
+      .join(' · ')
+  }
+  if (question.type === 'cloze') {
+    if (question.options.length) {
+      return correctKeys
+        .map((key, index) => `${index + 1}. ${optionText.get(key) ?? key}`)
+        .join(' · ')
+    }
+    return correctKeys.map((text, index) => `${index + 1}. ${text}`).join(' · ')
+  }
+  if (question.type === 'ordering') {
+    return correctKeys.map((key) => optionText.get(key) ?? key).join(' → ')
+  }
+  return correctKeys.join(', ')
+}
+
 export default function PracticePage() {
   const { slug = '' } = useParams()
   const [activeSet, setActiveSet] = useState<PracticeSet | null>(null)
   const [questions, setQuestions] = useState<PracticeQuestion[]>([])
   const [index, setIndex] = useState(0)
   const [selected, setSelected] = useState<string[]>([])
+  const [blanks, setBlanks] = useState<string[]>([])
   const [result, setResult] = useState<AnswerResult | null>(null)
   const [score, setScore] = useState({ correct: 0, total: 0 })
   const [finished, setFinished] = useState(false)
@@ -64,7 +100,8 @@ export default function PracticePage() {
       setActiveSet(set)
       setQuestions(data.questions)
       setIndex(0)
-      setSelected([])
+      setSelected(initialSelected(data.questions[0]))
+      setBlanks([])
       setResult(null)
       setScore({ correct: 0, total: 0 })
       setFinished(false)
@@ -74,7 +111,7 @@ export default function PracticePage() {
   }
 
   const answer = useMutation({
-    mutationFn: (payload: { questionId: string; selected: string[] }) =>
+    mutationFn: (payload: { questionId: string; selected: string[]; blanks?: string[] }) =>
       api.post<AnswerResult>(`/api/t/${slug}/student/practice/answer`, payload),
     onSuccess: (data) => {
       setResult(data)
@@ -86,6 +123,7 @@ export default function PracticePage() {
   const current = questions[index]
   const isMulti = current?.type === 'multi'
   const answered = Boolean(result)
+  const complete = current ? answerComplete(current.type, current, { selected, blanks }) : false
 
   const toggleOption = (key: string) => {
     if (answered) return
@@ -97,8 +135,12 @@ export default function PracticePage() {
   }
 
   const submit = () => {
-    if (!current || !selected.length || answer.isPending) return
-    answer.mutate({ questionId: current.id, selected })
+    if (!current || !complete || answer.isPending) return
+    answer.mutate({
+      questionId: current.id,
+      selected,
+      blanks: blanks.some((value) => value.trim()) ? blanks : undefined,
+    })
   }
 
   const next = () => {
@@ -107,7 +149,8 @@ export default function PracticePage() {
       return
     }
     setIndex((i) => i + 1)
-    setSelected([])
+    setSelected(initialSelected(questions[index + 1]))
+    setBlanks([])
     setResult(null)
   }
 
@@ -202,43 +245,75 @@ export default function PracticePage() {
           <div className="card p-5">
             {current.imageUrl ? <img src={current.imageUrl} alt="" className="mb-4 max-h-72 rounded-lg" /> : null}
             {current.audioUrl ? <audio controls src={current.audioUrl} className="mb-4 w-full" /> : null}
-            <p className="whitespace-pre-line text-base font-semibold leading-relaxed">{current.stem}</p>
+            {current.type === 'cloze' ? null : (
+              <p className="whitespace-pre-line text-base font-semibold leading-relaxed">{current.stem}</p>
+            )}
             {isMulti ? <p className="mt-1 text-[11px] text-ink-400">Pilih lebih dari satu jawaban.</p> : null}
 
-            <div className="mt-5 space-y-2.5">
-              {current.options.map((option) => {
-                const isSelected = selected.includes(option.key)
-                const isCorrectKey = result?.correctKeys.includes(option.key)
-                let style = 'border-ink-200 hover:border-ink-300'
-                if (answered) {
-                  if (isCorrectKey) style = 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                  else if (isSelected) style = 'border-rose-400 bg-rose-50 text-rose-800'
-                  else style = 'border-ink-200 opacity-70'
-                } else if (isSelected) {
-                  style = 'border-brand-500 bg-brand-50 text-brand-800'
-                }
-                return (
-                  <button
-                    key={option.key}
-                    type="button"
-                    disabled={answered}
-                    onClick={() => toggleOption(option.key)}
-                    className={`flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left text-sm transition ${style}`}
-                  >
-                    <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-white/70 text-xs font-bold text-ink-700">
-                      {option.key}
-                    </span>
-                    <span className="leading-relaxed">{option.text}</span>
-                  </button>
-                )
-              })}
-            </div>
+            {current.type === 'matching' ? (
+              <div className="mt-5">
+                <MatchingInput
+                  left={current.options}
+                  right={current.extra?.right ?? []}
+                  value={selected}
+                  disabled={answered}
+                  onChange={setSelected}
+                />
+              </div>
+            ) : current.type === 'cloze' ? (
+              <div className="mt-5">
+                <ClozeInput
+                  stem={current.stem}
+                  options={current.options}
+                  selected={selected}
+                  blanks={blanks}
+                  disabled={answered}
+                  onChange={(patch) => {
+                    if (patch.selected) setSelected(patch.selected)
+                    if (patch.blanks) setBlanks(patch.blanks)
+                  }}
+                />
+              </div>
+            ) : current.type === 'ordering' ? (
+              <div className="mt-5">
+                <OrderingInput options={current.options} value={selected} disabled={answered} onChange={setSelected} />
+              </div>
+            ) : (
+              <div className="mt-5 space-y-2.5">
+                {current.options.map((option) => {
+                  const isSelected = selected.includes(option.key)
+                  const isCorrectKey = result?.correctKeys.includes(option.key)
+                  let style = 'border-ink-200 hover:border-ink-300'
+                  if (answered) {
+                    if (isCorrectKey) style = 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                    else if (isSelected) style = 'border-rose-400 bg-rose-50 text-rose-800'
+                    else style = 'border-ink-200 opacity-70'
+                  } else if (isSelected) {
+                    style = 'border-brand-500 bg-brand-50 text-brand-800'
+                  }
+                  return (
+                    <button
+                      key={option.key}
+                      type="button"
+                      disabled={answered}
+                      onClick={() => toggleOption(option.key)}
+                      className={`flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left text-sm transition ${style}`}
+                    >
+                      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-white/70 text-xs font-bold text-ink-700">
+                        {option.key}
+                      </span>
+                      <span className="leading-relaxed">{option.text}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
 
             {answered && result ? (
               <div className={`mt-5 rounded-xl px-4 py-3 text-sm ${result.correct ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>
                 <p className="flex items-center gap-1.5 font-bold">
                   {result.correct ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
-                  {result.correct ? 'Jawaban benar!' : `Belum tepat — jawaban benar: ${result.correctKeys.join(', ')}`}
+                  {result.correct ? 'Jawaban benar!' : `Belum tepat — jawaban benar: ${correctSummary(current, result.correctKeys)}`}
                 </p>
                 {result.explanation ? <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-ink-600">{result.explanation}</p> : null}
               </div>
@@ -251,7 +326,7 @@ export default function PracticePage() {
                   {index + 1 >= questions.length ? 'Lihat hasil' : 'Soal berikutnya'} <ArrowRight size={15} />
                 </Button>
               ) : (
-                <Button disabled={!selected.length || answer.isPending} onClick={submit}>
+                <Button disabled={!complete || answer.isPending} onClick={submit}>
                   {answer.isPending ? 'Memeriksa…' : 'Periksa jawaban'}
                 </Button>
               )}

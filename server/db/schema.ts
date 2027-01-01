@@ -16,6 +16,7 @@ import type {
   Option,
   OrderStatus,
   PayoutStatus,
+  QuestionExtra,
   QuestionType,
   SectionKind,
   SiteDocument,
@@ -230,6 +231,8 @@ export const questionBank = pgTable(
     stem: text('stem').notNull(),
     optionsJson: jsonb('options_json').$type<Option[]>().notNull().default([]),
     correctJson: jsonb('correct_json').$type<string[]>().notNull().default([]),
+    /** Data khusus tipe soal (mis. kolom kanan matching). */
+    extraJson: jsonb('extra_json').$type<QuestionExtra>(),
     audioUrl: text('audio_url'),
     imageUrl: text('image_url'),
     difficulty: text('difficulty').notNull().default('medium'),

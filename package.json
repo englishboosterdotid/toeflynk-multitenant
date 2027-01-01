@@ -13,6 +13,7 @@
     "db:migrate": "bun run server/db/cli.ts migrate",
     "db:seed": "bun run server/db/cli.ts seed",
     "db:scoring": "bun run server/db/cli.ts scoring",
+    "db:marlins": "bun run server/db/cli.ts marlins",
     "db:rescore": "bun run server/db/cli.ts rescore",
     "db:repair-options": "bun run scripts/repair-question-options.ts",
     "db:sweep": "bun run server/db/cli.ts sweep",

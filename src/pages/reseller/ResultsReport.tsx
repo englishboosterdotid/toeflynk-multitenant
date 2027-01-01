@@ -43,6 +43,10 @@ const SKILLS = [
   { key: 'reading', label: 'Reading' },
   { key: 'writing', label: 'Writing' },
   { key: 'speaking', label: 'Speaking' },
+  { key: 'grammar', label: 'Grammar' },
+  { key: 'vocabulary', label: 'Vocabulary' },
+  { key: 'pronunciation', label: 'Pronunciation' },
+  { key: 'numbers', label: 'Time & Numbers' },
 ]
 
 function formatDateTime(value: string | null, lang: string) {
@@ -54,12 +58,15 @@ function formatScore(row: ResultRow) {
   if (row.examType === 'ielts_academic') {
     return row.band != null ? `Band ${(row.band / 10).toFixed(1)}` : '—'
   }
+  if (row.examType === 'marlins') return row.totalScore != null ? `${row.totalScore}%` : '—'
   return row.totalScore != null ? String(row.totalScore) : '—'
 }
 
 function formatSection(examType: string, score: number | null | undefined) {
   if (score == null) return '—'
-  return examType === 'ielts_academic' ? (score / 10).toFixed(1) : String(score)
+  if (examType === 'ielts_academic') return (score / 10).toFixed(1)
+  if (examType === 'marlins') return `${score}%`
+  return String(score)
 }
 
 export default function ResellerResultsReport() {

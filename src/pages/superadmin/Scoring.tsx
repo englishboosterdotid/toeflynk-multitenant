@@ -15,7 +15,7 @@ interface Band {
   rawMax: number
   outMin: number
   outMax: number
-  mode: 'linear' | 'lookup'
+  mode: 'linear' | 'lookup' | 'percentage'
 }
 
 interface Profile {
@@ -31,6 +31,7 @@ const examLabel: Record<string, string> = {
   toefl_itp: 'TOEFL ITP',
   toeic_lr: 'TOEIC L&R',
   ielts_academic: 'IELTS Academic',
+  marlins: 'Marlins (Seafarers)',
 }
 
 export default function SuperScoring() {
@@ -161,6 +162,7 @@ function BandRow({ band, onSave }: { band: Band; onSave: (body: Record<string, u
         <Select value={form.mode} onChange={(e) => update({ mode: e.target.value as Band['mode'] })} className="w-24 px-2 py-1 text-xs">
           <option value="linear">linear</option>
           <option value="lookup">lookup</option>
+          <option value="percentage">percentage</option>
         </Select>
       </td>
       <td className="text-right">

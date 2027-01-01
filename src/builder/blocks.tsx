@@ -8,6 +8,7 @@ import {
   MapPin,
   MessageCircle,
   ShieldCheck,
+  Ship,
   Sparkles,
   Star,
 } from 'lucide-react'
@@ -35,6 +36,7 @@ export const examIcon: Record<string, any> = {
   toefl_itp: BookOpen,
   toeic_lr: Headphones,
   ielts_academic: GraduationCap,
+  marlins: Ship,
 }
 
 function Section({

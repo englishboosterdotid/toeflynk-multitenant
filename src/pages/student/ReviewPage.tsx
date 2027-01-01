@@ -5,6 +5,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Badge, Button, Spinner, Tabs } from '../../components/ui'
 import { api } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
+import { parseClozeStem, parseMatchingPairs } from '../../../shared/questions'
 
 interface ReviewItem {
   id: string
@@ -18,7 +19,9 @@ interface ReviewItem {
   audioUrl: string | null
   imageUrl: string | null
   options: { key: string; text: string }[]
+  extra?: { right?: { key: string; text: string }[] } | null
   selected: string[]
+  blanks?: string[] | null
   correct: string[]
   isCorrect: boolean | null
   scoreRaw: number | null
@@ -52,10 +55,13 @@ export default function ReviewPage() {
     return Array.from(seen.entries()).map(([skill, count]) => ({ skill, count }))
   }, [items])
 
+  const hasAnswer = (item: ReviewItem) =>
+    item.selected.length > 0 || Boolean(item.text) || Boolean(item.blanks?.some((value) => value.trim().length > 0))
+
   const filtered = useMemo(() => {
     if (filter === 'all') return items
-    if (filter === 'wrong') return items.filter((item) => item.isCorrect === false || (item.isCorrect == null && !item.selected.length))
-    if (filter === 'blank') return items.filter((item) => !item.selected.length && !item.text)
+    if (filter === 'wrong') return items.filter((item) => item.isCorrect === false || (item.isCorrect == null && !hasAnswer(item)))
+    if (filter === 'blank') return items.filter((item) => !hasAnswer(item))
     return items.filter((item) => item.skill === filter)
   }, [items, filter])
 
@@ -64,7 +70,7 @@ export default function ReviewPage() {
 
   const current = filtered[Math.min(cursor, Math.max(filtered.length - 1, 0))]
   const correctCount = items.filter((item) => item.isCorrect).length
-  const answered = items.filter((item) => item.selected.length || item.text).length
+  const answered = items.filter((item) => hasAnswer(item)).length
 
   const goto = (index: number) => setCursor(Math.max(0, Math.min(index, filtered.length - 1)))
 
@@ -95,7 +101,7 @@ export default function ReviewPage() {
             tabs={[
               { id: 'all' as Filter, label: t('common.all'), count: items.length },
               { id: 'wrong' as Filter, label: 'Perlu ditinjau', count: items.filter((item) => !item.isCorrect).length },
-              { id: 'blank' as Filter, label: 'Kosong', count: items.filter((item) => !item.selected.length && !item.text).length },
+              { id: 'blank' as Filter, label: 'Kosong', count: items.filter((item) => !hasAnswer(item)).length },
             ]}
             value={filter === 'all' || filter === 'wrong' || filter === 'blank' ? filter : 'all'}
             onChange={(value) => {
@@ -147,9 +153,17 @@ export default function ReviewPage() {
               {current.audioUrl ? <audio controls src={current.audioUrl} className="mt-4 w-full" /> : null}
               {current.imageUrl ? <img src={current.imageUrl} alt="" className="mt-4 max-h-64 rounded-xl border border-ink-200 object-contain" /> : null}
 
-              <p className="mt-4 whitespace-pre-line text-sm font-medium text-ink-900">{current.stem}</p>
+              {current.type === 'cloze' ? null : (
+                <p className="mt-4 whitespace-pre-line text-sm font-medium text-ink-900">{current.stem}</p>
+              )}
 
-              {current.options.length ? (
+              {current.type === 'matching' ? (
+                <MatchingReview item={current} />
+              ) : current.type === 'cloze' ? (
+                <ClozeReview item={current} />
+              ) : current.type === 'ordering' ? (
+                <OrderingReview item={current} />
+              ) : current.options.length ? (
                 <ul className="mt-4 space-y-2">
                   {current.options.map((option) => {
                     const picked = current.selected.includes(option.key)
@@ -228,6 +242,124 @@ export default function ReviewPage() {
           </div>
         )}
       </main>
+    </div>
+  )
+}
+
+/* ------------------------- tampilan tipe tambahan ------------------------- */
+
+function MatchingReview({ item }: { item: ReviewItem }) {
+  const right = item.extra?.right ?? []
+  const rightText = new Map(right.map((option) => [option.key, option.text]))
+  const picked = parseMatchingPairs(item.selected)
+  const correct = parseMatchingPairs(item.correct)
+  return (
+    <ul className="mt-4 space-y-2">
+      {item.options.map((option) => {
+        const got = picked[option.key]
+        const want = correct[option.key]
+        const ok = Boolean(got) && got === want
+        return (
+          <li
+            key={option.key}
+            className={`rounded-xl border px-4 py-3 text-sm ${
+              ok ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-rose-300 bg-rose-50 text-rose-900'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/70 text-[11px] font-bold">
+                {option.key}
+              </span>
+              <div className="flex-1 space-y-1">
+                <p className="font-medium">{option.text}</p>
+                <p className="text-xs">
+                  Jawaban Anda: <strong>{got ? rightText.get(got) ?? got : '—'}</strong>
+                </p>
+                {!ok ? (
+                  <p className="text-xs">
+                    Jawaban benar: <strong>{want ? rightText.get(want) ?? want : '—'}</strong>
+                  </p>
+                ) : null}
+              </div>
+              {ok ? <Check size={15} className="shrink-0 text-emerald-600" /> : <X size={15} className="shrink-0 text-rose-600" />}
+            </div>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function ClozeReview({ item }: { item: ReviewItem }) {
+  const { segments } = parseClozeStem(item.stem)
+  const bankMode = item.options.length > 0
+  const optionText = new Map(item.options.map((option) => [option.key, option.text]))
+  const studentRaw = (index: number) => (bankMode ? item.selected[index] ?? '' : item.blanks?.[index] ?? '')
+  const correctRaw = (index: number) => item.correct[index] ?? ''
+  const label = (token: string) => (bankMode ? optionText.get(token) ?? token : token)
+
+  return (
+    <div className="mt-4 rounded-xl border border-ink-200 bg-ink-50/50 p-4">
+      <p className="whitespace-pre-line text-sm leading-9 text-ink-800">
+        {segments.map((segment, i) => {
+          if (segment.kind === 'text') return <span key={i}>{segment.text}</span>
+          const index = segment.index ?? 0
+          const got = studentRaw(index)
+          const want = correctRaw(index)
+          const ok = bankMode
+            ? got && got === want
+            : got.trim().toLowerCase() === want.trim().toLowerCase()
+          return (
+            <span
+              key={i}
+              className={`mx-1 inline-flex items-baseline gap-1 rounded-lg border px-2 py-0.5 align-baseline text-sm font-semibold ${
+                ok ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-rose-300 bg-rose-50 text-rose-800'
+              }`}
+            >
+              <span>{got ? label(got) : '—'}</span>
+              {!ok ? <span className="text-[11px] font-normal text-ink-500">(benar: {label(want) || '—'})</span> : null}
+            </span>
+          )
+        })}
+      </p>
+    </div>
+  )
+}
+
+function OrderingReview({ item }: { item: ReviewItem }) {
+  const optionText = new Map(item.options.map((option) => [option.key, option.text]))
+  const student = item.selected.length ? item.selected : []
+  return (
+    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <div className="rounded-xl border border-ink-200 p-3">
+        <p className="text-[11px] font-bold uppercase tracking-wide text-ink-400">Urutan Anda</p>
+        {student.length ? (
+          <ol className="mt-2 space-y-1.5 text-sm">
+            {student.map((key, index) => {
+              const ok = item.correct[index] === key
+              return (
+                <li key={`${key}-${index}`} className={`flex gap-2 rounded-lg px-2 py-1 ${ok ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'}`}>
+                  <span className="font-bold">{index + 1}.</span>
+                  <span>{optionText.get(key) ?? key}</span>
+                </li>
+              )
+            })}
+          </ol>
+        ) : (
+          <p className="mt-2 text-sm text-ink-400">—</p>
+        )}
+      </div>
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+        <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Urutan benar</p>
+        <ol className="mt-2 space-y-1.5 text-sm text-emerald-900">
+          {item.correct.map((key, index) => (
+            <li key={key} className="flex gap-2 px-2 py-1">
+              <span className="font-bold">{index + 1}.</span>
+              <span>{optionText.get(key) ?? key}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
     </div>
   )
 }

@@ -67,9 +67,13 @@ export async function issueCertificate(attemptId: string) {
       ? row.attempt.band != null
         ? `Band ${(row.attempt.band / 10).toFixed(1)}`
         : 'Belum dinilai'
-      : row.attempt.totalScore != null
-        ? String(row.attempt.totalScore)
-        : 'Belum dinilai'
+      : row.exam.examType === 'marlins'
+        ? row.attempt.totalScore != null
+          ? `${row.attempt.totalScore}%`
+          : 'Belum dinilai'
+        : row.attempt.totalScore != null
+          ? String(row.attempt.totalScore)
+          : 'Belum dinilai'
 
   const serial = `TLK-${year}-${String(count + 1).padStart(6, '0')}`
   const verifyCode = newCode()

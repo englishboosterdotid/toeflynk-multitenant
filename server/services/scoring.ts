@@ -37,6 +37,11 @@ export interface ScoreOutcome {
  * diproyeksikan dulu ke skala tes penuh agar hasil tidak jatuh ke nilai minimum.
  */
 function convert(raw: number, band: ScoringBand, actualMax?: number): number {
+  if (band.mode === 'percentage') {
+    const denom = actualMax && actualMax > 0 ? actualMax : band.rawMax
+    if (!(denom > 0)) return 0
+    return Math.round((raw / denom) * 100)
+  }
   if (band.mode === 'lookup' && band.mapJson) {
     const referenceMax = band.rawMax > 0 ? band.rawMax : actualMax ?? 0
     let lookupRaw = raw
@@ -122,13 +127,20 @@ export function scoreAttempt(params: {
     }
 
     const bandRow = bands.find((b) => b.partKey === section.skill && b.level === 'section')
-    const score = bandRow ? convert(raw, bandRow, maxRaw) : null
+    const isMarlins = params.examType === 'marlins'
+    const score = isMarlins && (!bandRow || bandRow.mode !== 'percentage')
+      ? maxRaw > 0
+        ? Math.round((raw / maxRaw) * 100)
+        : 0
+      : bandRow
+        ? convert(raw, bandRow, maxRaw)
+        : null
     sections.push({
       skill: section.skill,
       raw,
       maxRaw,
       score,
-      label: score != null ? String(score) : '-',
+      label: score != null ? (isMarlins ? `${score}%` : String(score)) : '-',
     })
   }
 
@@ -150,6 +162,11 @@ export function scoreAttempt(params: {
       const avg = objective.reduce((acc, s) => acc + (s.score ?? 0) / 10, 0) / objective.length
       band = Math.round(avg * 2) * 5
     }
+  } else if (params.examType === 'marlins') {
+    // Persentase total = jumlah benar / jumlah soal (bukan rata-rata persentase section).
+    const totalRaw = objective.reduce((sum, section) => sum + section.raw, 0)
+    const totalMax = objective.reduce((sum, section) => sum + section.maxRaw, 0)
+    if (totalMax > 0) total = Math.round((totalRaw / totalMax) * 100)
   }
 
   return { sections, total, band, level: levelFor(params.examType, total, band), needsManualGrading, parts }
@@ -158,6 +175,9 @@ export function scoreAttempt(params: {
 export function formatScore(examType: ExamType, outcome: ScoreOutcome): string {
   if (examType === 'ielts_academic') {
     return outcome.band != null ? `Band ${(outcome.band / 10).toFixed(1)}` : 'Belum dinilai'
+  }
+  if (examType === 'marlins') {
+    return outcome.total != null ? `${outcome.total}%` : 'Belum dinilai'
   }
   return outcome.total != null ? String(outcome.total) : 'Belum dinilai'
 }

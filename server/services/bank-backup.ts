@@ -3,7 +3,7 @@ import { db } from '../db/client'
 import { partFamilies, questionBank, questionGroups } from '../db/schema'
 import { cell, parseTable, type CsvRow, type CsvTable } from '../lib/csv'
 import { newId } from '../lib/ids'
-import type { Option, QuestionType } from '../../shared/types'
+import type { Option, QuestionExtra, QuestionType } from '../../shared/types'
 
 /**
  * Full question-bank backup. Unlike the lightweight importer this format keeps
@@ -25,6 +25,7 @@ export const BACKUP_HEADERS = [
   'type',
   'stem',
   ...OPTION_KEYS.map((key) => `option_${key.toLowerCase()}`),
+  ...OPTION_KEYS.map((key) => `match_${key.toLowerCase()}`),
   'correct',
   'audio_url',
   'image_url',
@@ -67,6 +68,9 @@ export async function exportBankCsv(filters: { familyId?: string; status?: strin
     const family = familyById.get(question.familyId)
     const group = question.groupId ? groupById.get(question.groupId) : undefined
     const options = question.optionsJson ?? []
+    const right = question.extraJson?.right ?? []
+    const correctCell =
+      question.type === 'cloze' ? (question.correctJson ?? []).join('|') : (question.correctJson ?? []).join(',')
     return [
       question.id,
       family?.code ?? '',
@@ -79,7 +83,8 @@ export async function exportBankCsv(filters: { familyId?: string; status?: strin
       question.type,
       question.stem,
       ...OPTION_KEYS.map((key) => options.find((option) => option.key === key)?.text ?? ''),
-      (question.correctJson ?? []).join(','),
+      ...OPTION_KEYS.map((key) => right.find((option) => option.key === key)?.text ?? ''),
+      correctCell,
       question.audioUrl ?? '',
       question.imageUrl ?? '',
       question.difficulty,
@@ -111,6 +116,13 @@ function optionList(table: CsvTable, row: CsvRow): Option[] {
   return OPTION_KEYS.map((key) => ({
     key,
     text: cell(table, row, `option_${key.toLowerCase()}`),
+  })).filter((option) => option.text !== '')
+}
+
+function matchOptionList(table: CsvTable, row: CsvRow): Option[] {
+  return OPTION_KEYS.map((key) => ({
+    key,
+    text: cell(table, row, `match_${key.toLowerCase()}`),
   })).filter((option) => option.text !== '')
 }
 
@@ -150,6 +162,7 @@ export async function restoreBankCsv(csv: string, dryRun = false): Promise<Resto
     stem: string
     options: Option[]
     correct: string[]
+    extraJson: QuestionExtra | null
     audioUrl: string | null
     imageUrl: string | null
     difficulty: string
@@ -198,11 +211,18 @@ export async function restoreBankCsv(csv: string, dryRun = false): Promise<Resto
     }
 
     const type = cell(table, row, 'type') || 'mc'
-    if (!['mc', 'multi', 'essay', 'speaking'].includes(type)) {
+    if (!['mc', 'multi', 'essay', 'speaking', 'matching', 'cloze', 'ordering'].includes(type)) {
       issues.push({ line: row.line, message: `Tipe soal "${type}" tidak dikenal` })
       skipped++
       continue
     }
+
+    const rawCorrect = cell(table, row, 'correct')
+    const correct =
+      type === 'cloze'
+        ? rawCorrect.split(/[|;]/).map((token) => token.trim()).filter(Boolean)
+        : rawCorrect.split(/[,;|]/).map((key) => key.trim().toUpperCase()).filter(Boolean)
+    const rightOptions = type === 'matching' ? matchOptionList(table, row) : []
 
     questions.push({
       id,
@@ -211,7 +231,8 @@ export async function restoreBankCsv(csv: string, dryRun = false): Promise<Resto
       type: type as QuestionType,
       stem,
       options: optionList(table, row),
-      correct: cell(table, row, 'correct').split(/[,;|]/).map((key) => key.trim().toUpperCase()).filter(Boolean),
+      correct,
+      extraJson: type === 'matching' ? { right: rightOptions } : null,
       audioUrl: cell(table, row, 'audio_url') || null,
       imageUrl: cell(table, row, 'image_url') || null,
       difficulty: cell(table, row, 'difficulty') || 'medium',
@@ -264,6 +285,7 @@ export async function restoreBankCsv(csv: string, dryRun = false): Promise<Resto
             stem: sql`excluded.stem`,
             optionsJson: sql`excluded.options_json`,
             correctJson: sql`excluded.correct_json`,
+            extraJson: sql`excluded.extra_json`,
             audioUrl: sql`excluded.audio_url`,
             imageUrl: sql`excluded.image_url`,
             difficulty: sql`excluded.difficulty`,

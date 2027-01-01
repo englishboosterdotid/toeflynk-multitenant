@@ -55,6 +55,7 @@ import { redeemVoucher } from '../services/vouchers'
 import { checkExamAccess } from '../services/exam-access'
 import { triggerWebhooks } from '../services/webhooks-out'
 import { VIOLATION_LABEL, isBelowPassing, isMajorViolation, resolveExamPolicy } from '../../shared/types'
+import { gradeObjective } from '../../shared/questions'
 
 export const studentRoutes = new Hono<AppEnv>()
 
@@ -179,6 +180,7 @@ studentRoutes.get('/practice/questions', async (c) => {
       type: q.type,
       stem: q.stem,
       options: q.optionsJson,
+      extra: q.extraJson ?? null,
       audioUrl: q.audioUrl,
       imageUrl: q.imageUrl,
       difficulty: q.difficulty,
@@ -193,7 +195,11 @@ studentRoutes.post('/practice/answer', async (c) => {
     return c.json({ error: 'Mode latihan tersedia setelah Anda memiliki paket aktif.' }, 403)
   }
   const body = z
-    .object({ questionId: z.string().min(3), selected: z.array(z.string().max(8)).max(8) })
+    .object({
+      questionId: z.string().min(3),
+      selected: z.array(z.string().max(24)).max(20).default([]),
+      blanks: z.array(z.string().max(200)).max(20).optional(),
+    })
     .parse(await c.req.json())
   const [q] = await db
     .select()
@@ -203,10 +209,7 @@ studentRoutes.post('/practice/answer', async (c) => {
   if (!q) return c.json({ error: 'Soal tidak ditemukan' }, 404)
 
   const correctKeys = q.correctJson ?? []
-  const isCorrect =
-    q.type === 'multi'
-      ? body.selected.length === correctKeys.length && correctKeys.every((key) => body.selected.includes(key))
-      : body.selected[0] === correctKeys[0]
+  const isCorrect = gradeObjective(q.type, q, { selected: body.selected, blanks: body.blanks })
   return c.json({
     correct: isCorrect,
     correctKeys,
@@ -563,7 +566,8 @@ studentRoutes.patch('/attempts/:id/answers', async (c) => {
         .array(
           z.object({
             itemId: z.string(),
-            selected: z.array(z.string()).optional(),
+            selected: z.array(z.string().max(24)).max(20).optional(),
+            blanks: z.array(z.string().max(200)).max(20).optional(),
             text: z.string().max(8000).optional(),
             audioUrl: z.string().max(600).optional(),
           }),
@@ -616,9 +620,11 @@ studentRoutes.patch('/attempts/:id/answers', async (c) => {
       if (!questionId) continue
       const response = row.audioUrl
         ? { text: row.text ?? '', audioUrl: row.audioUrl }
-        : row.text != null
-          ? { text: row.text }
-          : { selected: row.selected ?? [] }
+        : row.blanks != null
+          ? { blanks: row.blanks }
+          : row.text != null
+            ? { text: row.text }
+            : { selected: row.selected ?? [] }
       await tx
         .insert(answersTable)
         .values({
@@ -802,7 +808,9 @@ studentRoutes.get('/results/:id/review', async (c) => {
         imageUrl: question.imageUrl,
         groupTitle: null,
         options: optionOrder.map((key) => ({ key, text: optionText.get(key) ?? '' })),
+        extra: question.extraJson ?? null,
         selected,
+        blanks: response?.blanks ?? null,
         correct,
         isCorrect: answer?.isCorrect ?? null,
         scoreRaw: answer?.scoreRaw ?? null,
@@ -1289,6 +1297,7 @@ async function attemptPayload(attempt: typeof attempts.$inferSelect, includeToke
           type: q.type,
           stem: q.stem,
           options: ordered,
+          extra: q.extraJson ?? null,
           audioUrl: q.audioUrl,
           imageUrl: q.imageUrl,
           points: item.pointsSnapshot,
@@ -1325,12 +1334,7 @@ export async function finalizeAttempt(attemptId: string, opts: { force?: boolean
       })
       continue
     }
-    const selected = (answer?.responseJson?.selected ?? []) as string[]
-    const correctKeys = q.correctJson ?? []
-    const isCorrect =
-      q.type === 'multi'
-        ? selected.length === correctKeys.length && correctKeys.every((k) => selected.includes(k))
-        : selected[0] === correctKeys[0]
+    const isCorrect = gradeObjective(q.type, q, answer?.responseJson ?? null)
     scored.set(item.questionId, { correct: isCorrect })
 
     if (answer) {

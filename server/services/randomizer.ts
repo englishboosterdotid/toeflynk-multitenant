@@ -304,7 +304,25 @@ function makeItem(
   uid: string,
 ): ServedItem {
   const optionKeys = (question.optionsJson ?? []).map((o) => o.key)
-  const optionOrder = shuffle(optionKeys, mulberry32(seedFrom(hmac(config.sessionSecret, `${seed}:${question.id}`))))
+  const rnd = mulberry32(seedFrom(hmac(config.sessionSecret, `${seed}:${question.id}`)))
+  let optionOrder: string[]
+  if (question.type === 'matching' || question.type === 'essay' || question.type === 'speaking') {
+    // Kolom kiri matching punya urutan tetap; kolom kanan disimpan di extraJson.
+    optionOrder = optionKeys
+  } else if (question.type === 'ordering') {
+    optionOrder = shuffle(optionKeys, rnd)
+    const correct = question.correctJson ?? []
+    // Pastikan tampilan awal tidak sama persis dengan urutan benar.
+    if (
+      optionKeys.length > 1 &&
+      correct.length === optionKeys.length &&
+      optionOrder.every((key, index) => key === correct[index])
+    ) {
+      optionOrder = [...optionOrder.slice(1), optionOrder[0]]
+    }
+  } else {
+    optionOrder = shuffle(optionKeys, rnd)
+  }
   return {
     id: `ai_${uid}_${position}`,
     templatePartId,

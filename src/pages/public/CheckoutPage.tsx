@@ -47,7 +47,10 @@ interface GuestOrderResult {
 const EXAM_LABEL: Record<string, string> = {
   toefl_itp: 'TOEFL ITP',
   toeic: 'TOEIC L&R',
+  toeic_lr: 'TOEIC L&R',
   ielts: 'IELTS Academic',
+  ielts_academic: 'IELTS Academic',
+  marlins: 'Marlins',
 }
 
 const rupiah = (value: number) => `Rp ${value.toLocaleString('id-ID')}`

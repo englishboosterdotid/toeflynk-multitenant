@@ -73,11 +73,16 @@ export default function StudentHistory() {
               <tbody>
                 {attempts.map((attempt) => {
                   const isIelts = attempt.examType === 'ielts_academic'
+                  const isMarlins = attempt.examType === 'marlins'
                   const score = isIelts
                     ? attempt.band != null
                       ? (attempt.band / 10).toFixed(1)
                       : '—'
-                    : (attempt.totalScore ?? '—')
+                    : attempt.totalScore != null
+                      ? isMarlins
+                        ? `${attempt.totalScore}%`
+                        : attempt.totalScore
+                      : '—'
                   return (
                     <tr key={attempt.id}>
                       <td>

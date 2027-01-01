@@ -57,11 +57,12 @@ export const BLOCK_LIBRARY: Record<string, { label: string; labelEn: string; cre
       type: 'testTypes',
       props: {
         title: 'Pilih jenis simulasi',
-        subtitle: 'Tiga program utama dengan format dan penilaian masing-masing.',
+        subtitle: 'Empat program utama dengan format dan penilaian masing-masing.',
         items: [
           { code: 'toefl_itp', title: 'TOEFL ITP', text: 'Listening, Structure, Reading — skor 310–677.' },
           { code: 'toeic_lr', title: 'TOEIC L&R', text: 'Listening & Reading — skor 10–990.' },
           { code: 'ielts_academic', title: 'IELTS Academic', text: 'Listening, Reading, Writing, Speaking — band 0–9.' },
+          { code: 'marlins', title: 'Marlins Seafarers', text: '85 soal, 6 bagian — persentase 0–100 untuk pelaut.' },
         ],
       },
     }),

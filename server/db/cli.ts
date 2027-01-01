@@ -11,13 +11,14 @@
  *   node dist/server/db/cli.js reset --yes
  */
 import { runMigrations } from './migrate'
+import { patchMarlins } from './patch-marlins'
 import { patchScoring } from './patch-scoring'
 import { rescore } from './rescore'
 import { seed } from './seed'
 import { sql as pg } from './client'
 import { sweepExpiredOrders } from '../services/maintenance'
 
-const COMMANDS = ['migrate', 'seed', 'scoring', 'rescore', 'sweep', 'reset'] as const
+const COMMANDS = ['migrate', 'seed', 'scoring', 'marlins', 'rescore', 'sweep', 'reset'] as const
 type Command = (typeof COMMANDS)[number]
 
 async function reset() {
@@ -60,7 +61,18 @@ async function main() {
     }
     case 'scoring': {
       const result = await patchScoring()
+      const marlins = await patchMarlins()
       console.log(`✓ score_bands diselaraskan: ${result.updated} diperbarui, ${result.inserted} ditambahkan`)
+      console.log(
+        `✓ data Marlins: profil ${marlins.profile ? 'dibuat' : 'ada'}, ${marlins.families} family baru, ${marlins.questions} soal baru, template ${marlins.template ? 'dibuat' : 'ada'}`,
+      )
+      break
+    }
+    case 'marlins': {
+      const result = await patchMarlins()
+      console.log(
+        `✓ data Marlins siap: profil ${result.profile ? 'dibuat' : 'ada'}, ${result.families} family baru, ${result.questions} soal baru, template ${result.template ? 'dibuat' : 'ada'}`,
+      )
       break
     }
     case 'rescore': {

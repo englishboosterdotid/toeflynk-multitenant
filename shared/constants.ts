@@ -34,6 +34,16 @@ export function validateSlug(slug: string): string | null {
   return null
 }
 
-export const EXAM_TYPES = ['toefl_itp', 'toeic_lr', 'ielts_academic'] as const
+export const EXAM_TYPES = ['toefl_itp', 'toeic_lr', 'ielts_academic', 'marlins'] as const
 
-export const SKILLS = ['listening', 'structure', 'reading', 'writing', 'speaking'] as const
+export const SKILLS = [
+  'listening',
+  'structure',
+  'reading',
+  'writing',
+  'speaking',
+  'grammar',
+  'vocabulary',
+  'pronunciation',
+  'numbers',
+] as const

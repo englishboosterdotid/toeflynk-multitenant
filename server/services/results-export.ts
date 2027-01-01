@@ -7,7 +7,17 @@ import { db } from '../db/client'
 import { attempts, classMembers, exams, users } from '../db/schema'
 import { serializeCsv } from './bank-backup'
 
-export const RESULT_SKILLS = ['listening', 'structure', 'reading', 'writing', 'speaking'] as const
+export const RESULT_SKILLS = [
+  'listening',
+  'structure',
+  'reading',
+  'writing',
+  'speaking',
+  'grammar',
+  'vocabulary',
+  'pronunciation',
+  'numbers',
+] as const
 export const RESULT_EXPORT_HEADERS = [
   'nama',
   'email',
@@ -23,15 +33,21 @@ export const RESULT_EXPORT_HEADERS = [
   'reading',
   'writing',
   'speaking',
+  'grammar',
+  'vocabulary',
+  'pronunciation',
+  'numbers',
   'integritas',
   'flagged',
   'alasan',
 ]
 
-/** Skor section IELTS disimpan ×10 (60 = band 6.0); TOEFL/TOEIC sudah skala akhir. */
+/** Skor section IELTS disimpan ×10 (60 = band 6.0); Marlins persentase; TOEFL/TOEIC skala akhir. */
 export function sectionScoreLabel(examType: string, score: number | null | undefined) {
   if (score == null || !Number.isFinite(score)) return ''
-  return examType === 'ielts_academic' ? (score / 10).toFixed(1) : String(score)
+  if (examType === 'ielts_academic') return (score / 10).toFixed(1)
+  if (examType === 'marlins') return `${score}%`
+  return String(score)
 }
 
 export function bandLabel(band: number | null | undefined) {

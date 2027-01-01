@@ -106,11 +106,23 @@ export function ieltsLevel(band: number): ScoreLevel {
   return { level: 'Limited User', description: 'Kemampuan terbatas pada situasi familiar', tone: 'red' }
 }
 
+/* ------------------------------- Marlins ------------------------------- */
+
+/** Marlins memakai persentase total 0–100; ambang lulus ditentukan perusahaan/flag state. */
+export function marlinsLevel(total: number): ScoreLevel {
+  if (total >= 85) return { level: 'Advanced', description: 'Sangat siap untuk peran senior di kapal', tone: 'green' }
+  if (total >= 70) return { level: 'Upper Intermediate', description: 'Siap untuk sebagian besar peran di kapal', tone: 'blue' }
+  if (total >= 55) return { level: 'Intermediate', description: 'Cukup untuk komunikasi kerja dasar', tone: 'amber' }
+  if (total >= 40) return { level: 'Elementary', description: 'Perlu penguatan kosakata dan tata bahasa maritim', tone: 'orange' }
+  return { level: 'Beginner', description: 'Perlu pelatihan bahasa Inggris dasar', tone: 'red' }
+}
+
 /* ------------------------------- helper ------------------------------- */
 
 export function levelFor(examType: string, total: number | null, band: number | null): ScoreLevel | null {
   if (examType === 'toefl_itp' && total != null) return itpLevel(total)
   if (examType === 'toeic_lr' && total != null) return toeicLevel(total)
   if (examType === 'ielts_academic' && band != null) return ieltsLevel(band / 10)
+  if (examType === 'marlins' && total != null) return marlinsLevel(total)
   return null
 }

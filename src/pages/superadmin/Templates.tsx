@@ -22,6 +22,7 @@ const examLabel: Record<string, string> = {
   toefl_itp: 'TOEFL ITP',
   toeic_lr: 'TOEIC L&R',
   ielts_academic: 'IELTS Academic',
+  marlins: 'Marlins (Seafarers)',
 }
 
 export default function SuperTemplates() {
@@ -58,7 +59,7 @@ export default function SuperTemplates() {
   if (isLoading) return <Spinner label={t('common.loading')} />
   const templates = data?.templates ?? []
 
-  const grouped = ['toefl_itp', 'toeic_lr', 'ielts_academic'].map((examType) => ({
+  const grouped = ['toefl_itp', 'toeic_lr', 'ielts_academic', 'marlins'].map((examType) => ({
     examType,
     rows: templates.filter((template) => template.examType === examType),
   }))
@@ -150,6 +151,7 @@ export default function SuperTemplates() {
               <option value="toefl_itp">TOEFL ITP</option>
               <option value="toeic_lr">TOEIC L&amp;R</option>
               <option value="ielts_academic">IELTS Academic</option>
+              <option value="marlins">Marlins (Seafarers)</option>
             </Select>
           </Field>
           <Field label={t('common.name')} hint={t('super.templateNameHint')}>

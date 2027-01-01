@@ -321,7 +321,7 @@ superRoutes.get('/templates/:id', async (c) => {
 superRoutes.post('/templates', async (c) => {
   const body = z
     .object({
-      examType: z.enum(['toefl_itp', 'toeic_lr', 'ielts_academic']),
+      examType: z.enum(['toefl_itp', 'toeic_lr', 'ielts_academic', 'marlins']),
       name: z.string().min(2).max(120),
       scoringProfileId: z.string().optional(),
     })
@@ -422,7 +422,7 @@ superRoutes.post('/templates/:id/clone', async (c) => {
 superRoutes.post('/templates/:id/sections', async (c) => {
   const body = z
     .object({
-      skill: z.enum(['listening', 'structure', 'reading', 'writing', 'speaking']),
+      skill: z.enum(['listening', 'structure', 'reading', 'writing', 'speaking', 'grammar', 'vocabulary', 'pronunciation', 'numbers']),
       position: z.number().int().default(0),
       durationMin: z.number().int().min(1).max(240),
       instructions: z.string().max(2000).optional(),
@@ -582,10 +582,11 @@ superRoutes.post('/bank/restore', async (c) => {
 const bankSchema = z.object({
   familyId: z.string().min(3),
   groupId: z.string().optional().nullable(),
-  type: z.enum(['mc', 'multi', 'essay', 'speaking']).default('mc'),
+  type: z.enum(['mc', 'multi', 'essay', 'speaking', 'matching', 'cloze', 'ordering']).default('mc'),
   stem: z.string().min(3),
   options: z.array(z.object({ key: z.string().min(1).max(4), text: z.string() })).default([]),
   correct: z.array(z.string()).default([]),
+  extra: z.record(z.any()).optional().nullable(),
   audioUrl: z.string().optional().nullable(),
   imageUrl: z.string().optional().nullable(),
   difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
@@ -605,6 +606,7 @@ superRoutes.post('/bank', async (c) => {
       stem: body.stem,
       optionsJson: body.options,
       correctJson: body.correct,
+      extraJson: body.extra ?? null,
       audioUrl: body.audioUrl ?? null,
       imageUrl: body.imageUrl ?? null,
       difficulty: body.difficulty,
@@ -625,6 +627,10 @@ superRoutes.patch('/bank/:id', async (c) => {
   if (body.correct) {
     patch.correctJson = body.correct
     delete patch.correct
+  }
+  if (body.extra !== undefined) {
+    patch.extraJson = body.extra
+    delete patch.extra
   }
   const [updated] = await db.update(questionBank).set(patch).where(eq(questionBank.id, c.req.param('id'))).returning()
   if (!updated) return c.json({ error: 'Soal tidak ditemukan' }, 404)
@@ -700,7 +706,7 @@ superRoutes.patch('/score-bands/:id', async (c) => {
       rawMax: z.number().int().optional(),
       outMin: z.number().int().optional(),
       outMax: z.number().int().optional(),
-      mode: z.enum(['linear', 'lookup']).optional(),
+      mode: z.enum(['linear', 'lookup', 'percentage']).optional(),
     })
     .parse(await c.req.json())
   const [updated] = await db.update(scoreBands).set(body).where(eq(scoreBands.id, c.req.param('id'))).returning()

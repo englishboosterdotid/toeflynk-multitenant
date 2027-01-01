@@ -1,8 +1,30 @@
-export type ExamType = 'toefl_itp' | 'toeic_lr' | 'ielts_academic'
+export type ExamType = 'toefl_itp' | 'toeic_lr' | 'ielts_academic' | 'marlins'
 
-export type SectionKind = 'listening' | 'structure' | 'reading' | 'writing' | 'speaking'
+export type SectionKind =
+  | 'listening'
+  | 'structure'
+  | 'reading'
+  | 'writing'
+  | 'speaking'
+  | 'grammar'
+  | 'vocabulary'
+  | 'pronunciation'
+  | 'numbers'
 
-export type QuestionType = 'mc' | 'multi' | 'essay' | 'speaking'
+export type QuestionType =
+  | 'mc'
+  | 'multi'
+  | 'essay'
+  | 'speaking'
+  | 'matching'
+  | 'cloze'
+  | 'ordering'
+
+/** Data tambahan per tipe soal (mis. kolom kanan untuk soal menjodohkan). */
+export interface QuestionExtra {
+  right?: Option[]
+  [key: string]: unknown
+}
 
 export type ViolationType =
   | 'fullscreen_exit'
@@ -116,6 +138,7 @@ export const EXAM_TYPE_LABEL: Record<ExamType, string> = {
   toefl_itp: 'TOEFL ITP',
   toeic_lr: 'TOEIC Listening & Reading',
   ielts_academic: 'IELTS Academic',
+  marlins: 'Marlins (Seafarers)',
 }
 
 export const SECTION_KIND_LABEL: Record<SectionKind, string> = {
@@ -124,6 +147,20 @@ export const SECTION_KIND_LABEL: Record<SectionKind, string> = {
   reading: 'Reading Comprehension',
   writing: 'Writing',
   speaking: 'Speaking',
+  grammar: 'Grammar',
+  vocabulary: 'Vocabulary',
+  pronunciation: 'Sounds & Pronunciation',
+  numbers: 'Time & Numbers',
+}
+
+export const QUESTION_TYPE_LABEL: Record<QuestionType, string> = {
+  mc: 'Pilihan ganda',
+  multi: 'Multi jawaban',
+  essay: 'Esai',
+  speaking: 'Speaking',
+  matching: 'Menjodohkan',
+  cloze: 'Rumpang (cloze)',
+  ordering: 'Urutan',
 }
 
 export const VIOLATION_LABEL: Record<ViolationType, { id: string; en: string; severity: ViolationSeverity }> = {

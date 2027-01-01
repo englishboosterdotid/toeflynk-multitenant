@@ -77,6 +77,12 @@ export function ResellerLayout({
 }
 
 export const examLabel = (type: string) =>
-  type === 'toefl_itp' ? 'TOEFL ITP' : type === 'toeic_lr' ? 'TOEIC L&R' : 'IELTS Academic'
+  type === 'toefl_itp'
+    ? 'TOEFL ITP'
+    : type === 'toeic_lr'
+      ? 'TOEIC L&R'
+      : type === 'marlins'
+        ? 'Marlins'
+        : 'IELTS Academic'
 
 export const ExamIcon = GraduationCap

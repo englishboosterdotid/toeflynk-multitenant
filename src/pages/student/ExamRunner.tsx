@@ -3,6 +3,8 @@ import { AlertTriangle, Check, ChevronLeft, ChevronRight, CloudOff, Flag, Loader
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Alert, Button, Modal, Spinner } from '../../components/ui'
+import { ClozeInput, MatchingInput, OrderingInput } from '../../components/QuestionAnswer'
+import { initialOrderingKeys } from '../../../shared/questions'
 import { api, ApiError } from '../../lib/api'
 import { getDeviceFingerprint } from '../../lib/device'
 import { duration } from '../../lib/format'
@@ -13,9 +15,10 @@ interface Item {
   partId: string
   groupId: string | null
   position: number
-  type: 'mc' | 'multi' | 'essay' | 'speaking'
+  type: 'mc' | 'multi' | 'essay' | 'speaking' | 'matching' | 'cloze' | 'ordering'
   stem: string
   options: { key: string; text: string }[]
+  extra?: { right?: { key: string; text: string }[] } | null
   audioUrl: string | null
   imageUrl: string | null
   points: number
@@ -79,6 +82,7 @@ export default function ExamRunner() {
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [textAnswers, setTextAnswers] = useState<Record<string, string>>({})
+  const [blankAnswers, setBlankAnswers] = useState<Record<string, string[]>>({})
   const [audioAnswers, setAudioAnswers] = useState<Record<string, string>>({})
   const [recordingItemId, setRecordingItemId] = useState<string | null>(null)
   const [recordSeconds, setRecordSeconds] = useState(0)
@@ -144,10 +148,13 @@ export default function ExamRunner() {
     hydrated.current = true
     const initial: Record<string, string[]> = {}
     const texts: Record<string, string> = {}
+    const blanks: Record<string, string[]> = {}
     const audios: Record<string, string> = {}
     for (const item of data.items) {
-      if (item.response?.selected) initial[item.id] = item.response.selected
+      if (item.response?.selected?.length) initial[item.id] = item.response.selected
+      else if (item.type === 'ordering') initial[item.id] = initialOrderingKeys({ optionsJson: item.options })
       if (item.response?.text) texts[item.id] = item.response.text
+      if (item.response?.blanks) blanks[item.id] = item.response.blanks
       if (item.response?.audioUrl) audios[item.id] = item.response.audioUrl
     }
     if (data.attempt.status === 'in_progress' && draftKey) {
@@ -157,10 +164,12 @@ export default function ExamRunner() {
           const draft = JSON.parse(raw) as {
             answers?: Record<string, string[]>
             textAnswers?: Record<string, string>
+            blankAnswers?: Record<string, string[]>
             audioAnswers?: Record<string, string>
           }
           Object.assign(initial, draft.answers ?? {})
           Object.assign(texts, draft.textAnswers ?? {})
+          Object.assign(blanks, draft.blankAnswers ?? {})
           Object.assign(audios, draft.audioAnswers ?? {})
           pending.current = true
           setSyncState('pending')
@@ -171,6 +180,7 @@ export default function ExamRunner() {
     }
     setAnswers(initial)
     setTextAnswers(texts)
+    setBlankAnswers(blanks)
     setAudioAnswers(audios)
     setIntegrity(data.attempt.integrityScore)
   }, [data, draftKey])
@@ -180,11 +190,11 @@ export default function ExamRunner() {
   useEffect(() => {
     if (!attempt || attempt.status !== 'in_progress' || !hydrated.current || !draftKey) return
     try {
-      localStorage.setItem(draftKey, JSON.stringify({ answers, textAnswers, audioAnswers, savedAt: Date.now() }))
+      localStorage.setItem(draftKey, JSON.stringify({ answers, textAnswers, blankAnswers, audioAnswers, savedAt: Date.now() }))
     } catch {
       /* penyimpanan penuh / mode privat */
     }
-  }, [answers, textAnswers, audioAnswers, attempt, draftKey])
+  }, [answers, textAnswers, blankAnswers, audioAnswers, attempt, draftKey])
 
   useEffect(() => {
     if (!attempt || attempt.status !== 'in_progress') return
@@ -277,10 +287,17 @@ export default function ExamRunner() {
         .map((item) => ({
           itemId: item.id,
           selected: answers[item.id] ?? [],
+          blanks: blankAnswers[item.id] ?? undefined,
           text: textAnswers[item.id] ?? undefined,
           audioUrl: audioAnswers[item.id] ?? undefined,
         }))
-        .filter((row) => row.selected.length > 0 || (row.text ?? '').length > 0 || Boolean(row.audioUrl))
+        .filter(
+          (row) =>
+            row.selected.length > 0 ||
+            (row.text ?? '').length > 0 ||
+            Boolean(row.audioUrl) ||
+            (row.blanks?.some((value) => value.trim().length > 0) ?? false),
+        )
 
       if (retryTimer.current) {
         clearTimeout(retryTimer.current)
@@ -325,7 +342,7 @@ export default function ExamRunner() {
         return false
       }
     },
-    [answers, attempt, clearDraft, items, navigate, scheduleRetry, slug, textAnswers, audioAnswers],
+    [answers, attempt, blankAnswers, clearDraft, items, navigate, scheduleRetry, slug, textAnswers, audioAnswers],
   )
 
   useEffect(() => {
@@ -638,7 +655,11 @@ export default function ExamRunner() {
     )
   }
 
-  const answeredCount = items.filter((i) => (answers[i.id]?.length ?? 0) > 0 || (textAnswers[i.id]?.length ?? 0) > 0).length
+  const isAnswered = (item: Item) =>
+    (answers[item.id]?.length ?? 0) > 0 ||
+    (textAnswers[item.id]?.length ?? 0) > 0 ||
+    (blankAnswers[item.id]?.some((value) => value.trim().length > 0) ?? false)
+  const answeredCount = items.filter(isAnswered).length
 
   const setAnswer = (itemId: string, key: string, multi: boolean) => {
     markPending()
@@ -836,7 +857,9 @@ export default function ExamRunner() {
               )
             ) : null}
 
-            <p className="whitespace-pre-line text-base font-semibold leading-relaxed">{current.stem}</p>
+            {current.type === 'cloze' ? null : (
+              <p className="whitespace-pre-line text-base font-semibold leading-relaxed">{current.stem}</p>
+            )}
 
             {current.type === 'essay' || current.type === 'speaking' ? (
               <div className="mt-5">
@@ -885,6 +908,43 @@ export default function ExamRunner() {
                 <p className="mt-1 text-xs text-ink-400">
                   {(textAnswers[current.id] ?? '').trim().split(/\s+/).filter(Boolean).length} {t('student.words')}
                 </p>
+              </div>
+            ) : current.type === 'matching' ? (
+              <div className="mt-5">
+                <MatchingInput
+                  left={current.options}
+                  right={current.extra?.right ?? []}
+                  value={answers[current.id] ?? []}
+                  onChange={(pairs) => {
+                    markPending()
+                    setAnswers((prev) => ({ ...prev, [current.id]: pairs }))
+                  }}
+                />
+              </div>
+            ) : current.type === 'cloze' ? (
+              <div className="mt-5">
+                <ClozeInput
+                  stem={current.stem}
+                  options={current.options}
+                  selected={answers[current.id] ?? []}
+                  blanks={blankAnswers[current.id] ?? []}
+                  onChange={(patch) => {
+                    markPending()
+                    if (patch.selected) setAnswers((prev) => ({ ...prev, [current.id]: patch.selected! }))
+                    if (patch.blanks) setBlankAnswers((prev) => ({ ...prev, [current.id]: patch.blanks! }))
+                  }}
+                />
+              </div>
+            ) : current.type === 'ordering' ? (
+              <div className="mt-5">
+                <OrderingInput
+                  options={current.options}
+                  value={answers[current.id] ?? []}
+                  onChange={(keys) => {
+                    markPending()
+                    setAnswers((prev) => ({ ...prev, [current.id]: keys }))
+                  }}
+                />
               </div>
             ) : (
               <div className="mt-5 space-y-2.5">
@@ -936,7 +996,7 @@ export default function ExamRunner() {
             </p>
             <div className="grid grid-cols-6 gap-1.5">
               {items.map((item, i) => {
-                const done = (answers[item.id]?.length ?? 0) > 0 || (textAnswers[item.id]?.length ?? 0) > 0
+                const done = isAnswered(item)
                 return (
                   <button
                     key={item.id}

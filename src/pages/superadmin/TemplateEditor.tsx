@@ -69,6 +69,10 @@ const skillLabel: Record<string, string> = {
   reading: 'Reading',
   writing: 'Writing',
   speaking: 'Speaking',
+  grammar: 'Grammar',
+  vocabulary: 'Vocabulary',
+  pronunciation: 'Sounds & Pronunciation',
+  numbers: 'Time & Numbers',
 }
 
 export default function SuperTemplateEditor() {
