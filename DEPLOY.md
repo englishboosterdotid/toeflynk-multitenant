@@ -456,3 +456,25 @@ AI_BASE_URL=
 - Provider hanya menerima stem soal, pembahasan/pedoman penilaian, dan teks jawaban peserta — tanpa nama/email peserta.
 - Saran AI **tidak** mengubah nilai tersimpan. Guru tetap menekan "Beri nilai" untuk menyimpan; setiap saran dicatat di `attempt_events` (`ai_suggestion`) dan `audit_log` (`attempt.ai_suggest`).
 - Restart aplikasi setelah mengubah env, lalu cek `GET /api/health`.
+
+## Migrasi data dari Toeflynk lama (Next.js + Prisma)
+
+Skrip `scripts/migrate-legacy.ts` memindahkan database lama (`User`, `SellerProfile`, `StudentAccount`, `Product`, `Order`, `QuestionBank`, `ExamSession/ExamAnswer/ExamResult`, dll.) ke model baru. Sumber dibaca lewat `LEGACY_DATABASE_URL`, tujuan memakai `DATABASE_URL`; seluruh proses berjalan dalam satu transaksi (gagal = rollback total).
+
+```bash
+# 1. Siapkan database tujuan kosong lalu terapkan migrasi skema
+docker compose -f docker-compose.prod.yml exec db createdb -U toeflynk toeflynk_new   # atau database baru lainnya
+DATABASE_URL=postgres://toeflynk:<pass>@127.0.0.1:5432/toeflynk_new bun run db:migrate
+
+# 2. Uji dulu tanpa menulis (dry-run)
+LEGACY_DATABASE_URL=postgres://postgres:<pass>@<host-lama>:5432/toeflynk \
+DATABASE_URL=postgres://toeflynk:<pass>@127.0.0.1:5432/toeflynk_new \
+bun run db:migrate-legacy -- --dry-run
+
+# 3. Jalankan sungguhan
+LEGACY_DATABASE_URL=... DATABASE_URL=... bun run db:migrate-legacy
+```
+
+Yang dipetakan: seller -> tenant (slug = username lama, tier & masa langganan ikut), student -> user + member `student`, 140 soal + 5 passage -> bank soal & template `TOEFL ITP — Format Lengkap (Bank Lama)` (50/40/50), produk `TOEFL_SIMULATION` -> exam + paket, order -> `orders` (+ `payments` bila ada uang masuk), kredit -> `entitlements`, sesi/ jawaban/ hasil -> `attempts` + `attempt_items` + `answers` + sertifikat. Password seller lama (bcrypt) tetap bisa dipakai login; siswa hasil migrasi memakai kata sandi acak sehingga masuk lewat **Lupa kata sandi**.
+
+Yang tidak dimigrasi: produk non-simulasi (kursus/e-book/workshop/coaching), akun demo seed lama (`user1..4@toeflynk.com`), `PromoCodeCredit`, `Customer`, `Notification`, data analytics/view, dan HTML microsite. Tenant dengan slug yang sudah ada di tujuan akan menolak migrasi (gunakan database kosong).

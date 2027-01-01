@@ -17,6 +17,7 @@
     "db:rescore": "bun run server/db/cli.ts rescore",
     "db:repair-options": "bun run scripts/repair-question-options.ts",
     "db:sweep": "bun run server/db/cli.ts sweep",
+    "db:migrate-legacy": "bun run scripts/migrate-legacy.ts",
     "db:reset": "bun run server/db/cli.ts reset --yes",
     "push:keys": "bun run scripts/generate-vapid-keys.ts",
     "audio:listening": "bun run scripts/generate-listening-audio.ts",
