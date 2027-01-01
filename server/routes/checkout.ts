@@ -15,6 +15,7 @@ import { queueMail, resetPasswordMail, setPasswordMail } from '../services/mail'
 import { createCharge, getProvider } from '../services/payment'
 import { reconcileOrder } from '../services/reconcile'
 import { PromoClaimError, claimPromo, normalizeCode, previewPromo } from '../services/promo'
+import { tenantUrl } from '../services/custom-domain'
 
 /**
  * Checkout tanpa akun (guest checkout).
@@ -222,7 +223,7 @@ checkoutRoutes.post('/resend-access', async (c) => {
         url: `${config.publicBaseUrl}/reset?token=${encodeURIComponent(token)}`,
         brand: tenant.name,
         brandColor: (tenant.brandJson as any)?.primary,
-        statusUrl: `${config.publicBaseUrl}/${tenant.slug}/status-pesanan?invoice=${encodeURIComponent(invoiceNo)}&email=${encodeURIComponent(email)}`,
+        statusUrl: tenantUrl(tenant, `/status-pesanan?invoice=${encodeURIComponent(invoiceNo)}&email=${encodeURIComponent(email)}`),
       }),
       { tenantId: tenant.id },
     )
@@ -416,7 +417,7 @@ checkoutRoutes.post('/guest', async (c) => {
         brand: tenant.name,
         brandColor: (tenant.brandJson as any)?.primary,
         packageName: pkg.name,
-        statusUrl: `${config.publicBaseUrl}/${tenant.slug}/status-pesanan?invoice=${encodeURIComponent(invoiceNo)}&email=${encodeURIComponent(email)}`,
+        statusUrl: tenantUrl(tenant, `/status-pesanan?invoice=${encodeURIComponent(invoiceNo)}&email=${encodeURIComponent(email)}`),
       }),
       { tenantId: tenant.id },
     )

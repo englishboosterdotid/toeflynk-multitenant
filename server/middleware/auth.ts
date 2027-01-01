@@ -10,6 +10,8 @@ export type AppEnv = {
   Variables: {
     user: User | null
     tenant: Tenant | null
+    /** Terisi bila request datang lewat domain kustom tenant yang sudah terverifikasi. */
+    customTenant: Tenant | null
     membership: { role: TenantRole } | null
     apiKey: { id: string; tenantId: string; scopes: string[] } | null
   }

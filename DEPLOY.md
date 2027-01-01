@@ -359,18 +359,33 @@ bun run audio:listening            # tambah --force untuk membuat ulang audio ya
 
 2. **Text-to-speech browser (fallback otomatis).** Bila `audio_url` kosong, tombol "Putar audio" membacakan transcript memakai `speechSynthesis` browser. Tanpa layanan eksternal dan tanpa biaya, tetapi kualitas suara bergantung pada browser/OS peserta; bila browser tidak mendukung, transcript ditampilkan sebagai gantinya.
 
-## Domain kustom tenant (Cloudflare for SaaS) — belum aktif
+## Domain kustom tenant (Cloudflare for SaaS)
 
-Saat ini setiap tenant dilayani di path `/<slug>` pada domain utama. Domain kustom per tenant (mis. `ujian.lpkcerdas.id`) membutuhkan integrasi eksternal **Cloudflare for SaaS** dan belum diaktifkan di aplikasi (belum ada kolom domain di database maupun resolusi host di middleware).
+Aplikasi mendukung domain kustom per tenant (mis. `ujian.lpkcerdas.id`). Tenant mengaturnya di **Pengaturan → Domain kustom** (`/:slug/admin/pengaturan`):
 
-Bila nanti diaktifkan, prasyarat di sisi Cloudflare:
+1. Isi hostname (tanpa `https://`), lalu simpan. Aplikasi membuat token verifikasi dan — bila Cloudflare for SaaS dikonfigurasi — mendaftarkan hostname ke zone.
+2. Arahkan DNS: `CNAME ujian.lpkcerdas.id` ke `CUSTOM_DOMAIN_CNAME_TARGET` (mis. `cname.toeflynk.id`) dan/atau TXT `_toeflynk-verify.ujian.lpkcerdas.id` = `toeflynk-verify=<token>` (nilai token tampil di kartu Domain kustom).
+3. Tekan **Verifikasi**. Status menjadi `active` bila hostname dan SSL sudah aktif di Cloudflare for SaaS, atau record TXT/CNAME terdeteksi.
 
-1. Aktifkan Cloudflare for SaaS pada zone, arahkan fallback origin ke server aplikasi (atau tunnel yang sama), dan buat API token dengan izin SSL/DNS custom hostnames.
-2. Tambahkan kolom domain kustom per tenant + verifikasi status hostname (pending/active) dan UI di Pengaturan reseller.
-3. Resolusi tenant di middleware: bila `Host` bukan domain utama, cari tenant berdasarkan domain kustom; bila tidak cocok kembalikan 404.
-4. Terbitkan sertifikat melalui Cloudflare (otomatis) dan pastikan `PUBLIC_BASE_URL` untuk link sertifikat/QR memakai domain tenant yang sedang diakses.
+Setelah aktif:
 
-Sampai fitur ini ada, gunakan subdomain utama atau reverse proxy sendiri yang memetakan domain kustom ke path `/<slug>` tenant.
+- `https://ujian.lpkcerdas.id/` dan path tenant (`/app`, `/admin`, `/masuk`, `/checkout`, …) diarahkan (302) ke `/<slug>/...`; `/<slug>/...`, API, aset statis, dan halaman global platform tetap dilayani.
+- Host yang tidak terdaftar atau belum terverifikasi mendapat 404 untuk halaman HTML.
+- Tautan email/notifikasi tenant memakai domain kustom (helper `tenantUrl`), dan tag canonical/OG memakai domain kustom.
+
+Env opsional:
+
+```ini
+# Host tambahan yang dianggap domain platform (pisahkan koma)
+PLATFORM_HOSTS=www.toeflynk.id
+# Target CNAME Cloudflare for SaaS untuk verifikasi DNS
+CUSTOM_DOMAIN_CNAME_TARGET=cname.toeflynk.id
+# Integrasi Cloudflare for SaaS (opsional; tanpa ini verifikasi lewat TXT/CNAME)
+CLOUDFLARE_API_TOKEN=...
+CLOUDFLARE_ZONE_ID=...
+```
+
+Prasyarat Cloudflare for SaaS: aktifkan custom hostnames pada zone, arahkan fallback origin ke server aplikasi, dan buat API token dengan izin SSL/DNS custom hostnames (Zone → SSL and Certificates → Edit). Tanpa `CLOUDFLARE_*`, admin platform dapat membuat custom hostname manual di dashboard Cloudflare lalu verifikasi lewat TXT/CNAME. Pastikan reverse proxy meneruskan header `Host` asli dan `X-Forwarded-Proto: https`.
 
 ## Web Push (VAPID)
 

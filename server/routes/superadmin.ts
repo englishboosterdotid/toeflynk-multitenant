@@ -38,6 +38,7 @@ import {
   reviewAffiliatePayout,
 } from '../services/affiliate-payouts'
 import { recordPayout } from '../services/ledger'
+import { tenantUrl } from '../services/custom-domain'
 import { affiliatePayoutMail, deliverMail, listProblemMails, mailStats, queueMail } from '../services/mail'
 import { notifyTenantStaff } from '../services/notifications'
 import { monitoringSnapshot } from '../services/monitoring'
@@ -829,7 +830,7 @@ async function announceAffiliatePayoutDecision(payoutId: string, decision: 'paid
       decision,
       proofUrl: payout.proofUrl,
       note: payout.note,
-      url: `${config.publicBaseUrl}/${tenant.slug}/admin/afiliasi`,
+      url: tenantUrl(tenant, '/admin/afiliasi'),
     }),
     { tenantId: tenant.id },
   )

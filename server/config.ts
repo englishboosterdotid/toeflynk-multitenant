@@ -65,6 +65,18 @@ export const config = {
     endpoint: env('R2_ENDPOINT'),
   },
   uploadDir: env('UPLOAD_DIR', 'public/uploads'),
+  /** Domain kustom tenant + integrasi opsional Cloudflare for SaaS. */
+  customDomain: {
+    /** Host tambahan yang dianggap domain platform (pisahkan koma), selain host PUBLIC_BASE_URL. */
+    platformHosts: env('PLATFORM_HOSTS')
+      .split(',')
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean),
+    /** Target CNAME custom hostname (mis. cname.toeflynk.id dari Cloudflare for SaaS). */
+    cnameTarget: env('CUSTOM_DOMAIN_CNAME_TARGET').trim().toLowerCase().replace(/\.$/, ''),
+    cloudflareApiToken: env('CLOUDFLARE_API_TOKEN'),
+    cloudflareZoneId: env('CLOUDFLARE_ZONE_ID'),
+  },
   /**
    * Only trust X-Forwarded-For / CF-Connecting-IP when the app sits behind a
    * reverse proxy we control. Otherwise a client could spoof the header and

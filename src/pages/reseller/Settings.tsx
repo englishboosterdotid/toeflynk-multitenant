@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Loader2, Sparkles, Upload, Zap } from 'lucide-react'
+import { Check, Globe, Loader2, RefreshCw, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Alert, Badge, Button, Field, Input, Pager, Select, Spinner, StatusBadge, Textarea } from '../../components/ui'
@@ -207,6 +207,8 @@ export default function ResellerSettings() {
           </div>
 
           <AiSettingsCard slug={slug} />
+
+          <DomainCard slug={slug} />
 
           {error ? <Alert tone="error">{error}</Alert> : null}
 
@@ -677,6 +679,218 @@ function EmailLogCard({ slug }: { slug: string }) {
           <Pager page={page} total={data?.total ?? 0} limit={50} onPage={setPage} label="email" labelEn="emails" />
         </div>
       )}
+    </div>
+  )
+}
+
+interface DomainView {
+  customDomain: string | null
+  status: 'none' | 'pending' | 'active'
+  verifiedAt: string | null
+  checkedAt: string | null
+  token: string | null
+  txtName: string | null
+  txtValue: string | null
+  cnameTarget: string | null
+  cloudflare: boolean
+  url: string | null
+}
+
+interface DomainVerifyResult {
+  domain: DomainView
+  verified: boolean
+  detail: string
+  checks: { name: string; ok: boolean; detail: string }[]
+}
+
+function DomainCard({ slug }: { slug: string }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const { data, isLoading } = useQuery({
+    queryKey: ['tenant-domain', slug],
+    queryFn: () => api.get<{ domain: DomainView }>(`/api/t/${slug}/admin/domain`),
+  })
+  const [input, setInput] = useState('')
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const [checks, setChecks] = useState<{ name: string; ok: boolean; detail: string }[]>([])
+  const hydrated = useRef(false)
+
+  useEffect(() => {
+    if (!data?.domain || hydrated.current) return
+    setInput(data.domain.customDomain ?? '')
+    hydrated.current = true
+  }, [data])
+
+  const save = useMutation({
+    mutationFn: () => api.put<{ domain: DomainView; warning: string | null }>(`/api/t/${slug}/admin/domain`, { domain: input }),
+    onSuccess: (res) => {
+      queryClient.setQueryData(['tenant-domain', slug], { domain: res.domain })
+      setError('')
+      setChecks([])
+      setMessage(res.warning ?? 'Domain disimpan. Tambahkan record DNS di bawah, lalu tekan Verifikasi.')
+    },
+    onError: (err) => {
+      setMessage('')
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan domain')
+    },
+  })
+
+  const verify = useMutation({
+    mutationFn: () => api.post<DomainVerifyResult>(`/api/t/${slug}/admin/domain/verify`),
+    onSuccess: (res) => {
+      queryClient.setQueryData(['tenant-domain', slug], { domain: res.domain })
+      setError('')
+      setChecks(res.checks ?? [])
+      setMessage(res.verified ? 'Domain aktif dan siap dipakai.' : res.detail)
+    },
+    onError: (err) => {
+      setMessage('')
+      setError(err instanceof Error ? err.message : 'Gagal memverifikasi domain')
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: () => api.del<{ domain: DomainView }>(`/api/t/${slug}/admin/domain`),
+    onSuccess: (res) => {
+      queryClient.setQueryData(['tenant-domain', slug], { domain: res.domain })
+      setInput('')
+      setChecks([])
+      setError('')
+      setMessage('Domain kustom dihapus.')
+    },
+    onError: (err) => {
+      setMessage('')
+      setError(err instanceof Error ? err.message : 'Gagal menghapus domain')
+    },
+  })
+
+  const domain = data?.domain
+  const active = domain?.status === 'active'
+  const busy = save.isPending || verify.isPending || remove.isPending
+
+  return (
+    <div className="card p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-bold text-ink-900">
+          <Globe size={15} /> Domain kustom
+        </h2>
+        {domain?.status === 'active' ? (
+          <Badge tone="green">Aktif</Badge>
+        ) : domain?.status === 'pending' ? (
+          <Badge tone="amber">Menunggu verifikasi</Badge>
+        ) : (
+          <Badge tone="slate">Belum diatur</Badge>
+        )}
+      </div>
+      <p className="mt-0.5 text-xs text-ink-500">
+        Pakai domain sendiri (mis. <span className="font-semibold">ujian.lpkcerdas.id</span>) agar siswa mengakses lembaga Anda tanpa subdomain platform.
+      </p>
+
+      {isLoading ? (
+        <p className="mt-3 text-xs text-ink-400">{t('common.loading')}</p>
+      ) : (
+        <>
+          <div className="mt-4 flex flex-wrap items-end gap-2">
+            <Field label="Domain kustom" className="min-w-56 flex-1" hint="Tulis hostname saja, tanpa https:// atau garis miring.">
+              <Input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="ujian.lpkcerdas.id"
+                maxLength={253}
+                aria-label="Domain kustom"
+              />
+            </Field>
+            <Button onClick={() => save.mutate()} disabled={busy || input.trim().length < 4}>
+              {save.isPending ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+              Simpan domain
+            </Button>
+            {domain?.customDomain ? (
+              <Button variant="ghost" onClick={() => verify.mutate()} disabled={busy}>
+                {verify.isPending ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+                Verifikasi
+              </Button>
+            ) : null}
+            {domain?.customDomain ? (
+              <Button variant="ghost" onClick={() => remove.mutate()} disabled={busy}>
+                <Trash2 size={15} /> Hapus
+              </Button>
+            ) : null}
+          </div>
+
+          {domain?.customDomain ? (
+            <div className="mt-4 space-y-3 rounded-xl border border-ink-200 bg-ink-50/60 p-4 text-xs">
+              <p className="font-semibold text-ink-700">
+                Pengaturan DNS untuk <span className="font-mono">{domain.customDomain}</span>
+              </p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="text-ink-400">
+                    <tr>
+                      <th className="pr-3 pb-1 font-bold uppercase tracking-wide">Tipe</th>
+                      <th className="pr-3 pb-1 font-bold uppercase tracking-wide">Nama</th>
+                      <th className="pb-1 font-bold uppercase tracking-wide">Nilai</th>
+                    </tr>
+                  </thead>
+                  <tbody className="font-mono text-ink-700">
+                    {domain.cnameTarget ? (
+                      <tr>
+                        <td className="pr-3 py-1">CNAME</td>
+                        <td className="pr-3 py-1">{domain.customDomain}</td>
+                        <td className="py-1">{domain.cnameTarget}</td>
+                      </tr>
+                    ) : null}
+                    {domain.txtName && domain.txtValue ? (
+                      <tr>
+                        <td className="pr-3 py-1">TXT</td>
+                        <td className="pr-3 py-1">{domain.txtName}</td>
+                        <td className="py-1 break-all">{domain.txtValue}</td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-[11px] leading-relaxed text-ink-500">
+                {domain.cloudflare
+                  ? 'Hostname didaftarkan otomatis ke Cloudflare for SaaS. Verifikasi berhasil bila hostname dan SSL sudah aktif.'
+                  : 'Verifikasi berhasil bila record TXT di atas sudah terpasang (atau CNAME mengarah ke target yang diminta).'}{' '}
+                Setelah aktif, halaman lembaga bisa dibuka di{' '}
+                <span className="font-mono">https://{domain.customDomain}</span> dan seluruh tautan email/notifikasi memakai domain ini.
+              </p>
+              {domain.verifiedAt ? (
+                <p className="text-[11px] text-emerald-700">Terverifikasi {dateTime(domain.verifiedAt)}</p>
+              ) : domain.checkedAt ? (
+                <p className="text-[11px] text-ink-400">Pemeriksaan terakhir {dateTime(domain.checkedAt)}</p>
+              ) : null}
+              {checks.length ? (
+                <ul className="space-y-1">
+                  {checks.map((check) => (
+                    <li key={check.name} className={check.ok ? 'text-emerald-700' : 'text-ink-500'}>
+                      {check.ok ? '✓' : '•'} {check.detail}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {active && domain.url ? (
+                <a href={domain.url} target="_blank" rel="noreferrer" className="inline-block font-semibold text-brand-600 hover:underline">
+                  Buka {domain.url}
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      )}
+
+      {message ? (
+        <div className="mt-3">
+          <Alert tone="info">{message}</Alert>
+        </div>
+      ) : null}
+      {error ? (
+        <div className="mt-3">
+          <Alert tone="error">{error}</Alert>
+        </div>
+      ) : null}
     </div>
   )
 }

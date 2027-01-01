@@ -13,6 +13,7 @@ import { stats as rateLimitStats } from './services/rate-limit'
 import { db } from './db/client'
 import { siteDocuments, tenants } from './db/schema'
 import { attachSession, resolveMembership, resolveTenant } from './middleware/auth'
+import { resolveCustomDomain, routeCustomDomain } from './middleware/domain'
 import type { AppEnv } from './middleware/auth'
 import { errorHandler, notFound } from './middleware/error'
 import { authRoutes } from './routes/auth'
@@ -38,6 +39,8 @@ app.use(
   }),
 )
 app.use('*', attachSession)
+app.use('*', resolveCustomDomain)
+app.use('*', routeCustomDomain)
 
 app.get('/api/health', async (c) => {
   const [row] = await db.select({ count: sql<number>`count(*)::int` }).from(tenants)
@@ -125,8 +128,13 @@ function injectMeta(html: string, meta: { title: string; description: string; ur
     .replace('</head>', `    ${tags}\n  </head>`)
 }
 
-/** Base URL for canonical/OG tags — honors PUBLIC_BASE_URL, else derives from the request. */
+/** Base URL for canonical/OG tags — honors custom domain, then PUBLIC_BASE_URL, else derives from the request. */
 function baseUrl(c: any) {
+  const custom = typeof c.get === 'function' ? (c.get('customTenant') as { customDomain?: string | null } | null) : null
+  if (custom?.customDomain) {
+    const forwarded = c.req.header('x-forwarded-proto')
+    return `${forwarded ?? 'https'}://${custom.customDomain}`
+  }
   const explicit = process.env.PUBLIC_BASE_URL
   if (explicit) return explicit.replace(/\/$/, '')
   const host = c.req.header('host') ?? `localhost:${config.port}`

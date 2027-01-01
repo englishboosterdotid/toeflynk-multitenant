@@ -93,10 +93,19 @@ export const tenants = pgTable(
     defaultLocale: text('default_locale').notNull().default('id'),
     brandJson: jsonb('brand_json').$type<BrandConfig>(),
     contactJson: jsonb('contact_json').$type<Record<string, string>>(),
+    /** Domain kustom tenant (mis. ujian.lpkcerdas.id), huruf kecil tanpa protokol. */
+    customDomain: text('custom_domain'),
+    /** Token verifikasi TXT `_toeflynk-verify.<domain>` = `toeflynk-verify=<token>`. */
+    customDomainToken: text('custom_domain_token'),
+    customDomainVerifiedAt: ts('custom_domain_verified_at'),
+    customDomainCheckedAt: ts('custom_domain_checked_at'),
+    /** ID custom hostname di Cloudflare for SaaS (bila integrasi aktif). */
+    customDomainCfId: text('custom_domain_cf_id'),
     createdAt: created,
   },
   (t) => ({
     slugIdx: uniqueIndex('tenants_slug_idx').on(t.slug),
+    customDomainIdx: uniqueIndex('tenants_custom_domain_idx').on(t.customDomain),
   }),
 )
 

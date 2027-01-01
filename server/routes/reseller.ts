@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, ilike, inArray, ne, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
+import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { defaultSiteDocument } from '../../shared/blocks'
 import { VIOLATION_LABEL, resolveExamPolicy } from '../../shared/types'
@@ -95,6 +96,17 @@ import { sendPushToUsers } from '../services/push'
 import { loadTenantResults, resultsCsv, summarizeResults } from '../services/results-export'
 import { expireSubscriptionOrders, reconcileSubscriptionOrder } from '../services/subscriptions'
 import { setTenantTier } from '../services/tiers'
+import {
+  cfCreateCustomHostname,
+  cfDeleteCustomHostname,
+  cloudflareConfigured,
+  customDomainView,
+  isReservedDomain,
+  isValidDomain,
+  normalizeDomainInput,
+  tenantUrl,
+  verifyCustomDomain,
+} from '../services/custom-domain'
 import { rateLimit } from '../middleware/rate-limit'
 import { finalizeAttempt } from './student'
 
@@ -449,7 +461,7 @@ resellerRoutes.post('/students', async (c) => {
         packageName: pkg.name,
         attempts: result.entitlement.attemptsTotal,
         expiresAt: result.entitlement.expiresAt.toLocaleDateString('id-ID'),
-        url: `${config.publicBaseUrl}/${tenant.slug}/app`,
+        url: tenantUrl(tenant, '/app'),
       }),
       { tenantId: tenant.id },
     )
@@ -548,7 +560,7 @@ resellerRoutes.post('/students/:id/entitlements', async (c) => {
         packageName: pkg.name,
         attempts: entitlement.attemptsTotal,
         expiresAt: entitlement.expiresAt.toLocaleDateString('id-ID'),
-        url: `${config.publicBaseUrl}/${tenant.slug}/app`,
+        url: tenantUrl(tenant, '/app'),
       }),
       { tenantId: tenant.id },
     )
@@ -1593,7 +1605,7 @@ resellerRoutes.post('/orders/:id/resend-access', async (c) => {
         url: `${config.publicBaseUrl}/reset?token=${encodeURIComponent(token)}`,
         brand: tenant.name,
         brandColor: (tenant.brandJson as any)?.primary,
-        statusUrl: `${config.publicBaseUrl}/${tenant.slug}/status-pesanan?invoice=${encodeURIComponent(row.order.invoiceNo)}&email=${encodeURIComponent(row.user.email)}`,
+        statusUrl: tenantUrl(tenant, `/status-pesanan?invoice=${encodeURIComponent(row.order.invoiceNo)}&email=${encodeURIComponent(row.user.email)}`),
       }),
       { tenantId: tenant.id },
     )
@@ -2412,6 +2424,121 @@ resellerRoutes.patch('/settings', async (c) => {
   return c.json({ tenant: updated })
 })
 
+/* --------------------------- domain kustom tenant --------------------------- */
+
+resellerRoutes.get('/domain', async (c) => {
+  const tenant = tenantOf(c)
+  return c.json({ domain: customDomainView(tenant) })
+})
+
+resellerRoutes.put('/domain', async (c) => {
+  const tenant = tenantOf(c)
+  const body = z.object({ domain: z.string().min(4).max(300) }).parse(await c.req.json())
+  const domain = normalizeDomainInput(body.domain)
+  if (!isValidDomain(domain)) {
+    return c.json({ error: 'Format domain tidak valid. Contoh: ujian.lpkcerdas.id' }, 400)
+  }
+  if (isReservedDomain(domain)) {
+    return c.json({ error: 'Domain tersebut tidak dapat dipakai sebagai domain kustom.' }, 400)
+  }
+  const [clash] = await db
+    .select({ id: tenants.id })
+    .from(tenants)
+    .where(and(eq(tenants.customDomain, domain), ne(tenants.id, tenant.id)))
+    .limit(1)
+  if (clash) return c.json({ error: 'Domain sudah dipakai tenant lain.' }, 409)
+
+  if (tenant.customDomain && tenant.customDomain !== domain && tenant.customDomainCfId) {
+    await cfDeleteCustomHostname(tenant.customDomainCfId).catch(() => {})
+  }
+
+  let cfId: string | null = null
+  let warning: string | null = null
+  if (cloudflareConfigured()) {
+    try {
+      const created = await cfCreateCustomHostname(domain)
+      cfId = created.id
+    } catch (error) {
+      warning = `Cloudflare for SaaS: ${error instanceof Error ? error.message : 'gagal mendaftarkan hostname'}`
+    }
+  }
+
+  const token = randomBytes(16).toString('hex')
+  const [updated] = await db
+    .update(tenants)
+    .set({
+      customDomain: domain,
+      customDomainToken: token,
+      customDomainVerifiedAt: null,
+      customDomainCheckedAt: null,
+      customDomainCfId: cfId,
+    })
+    .where(eq(tenants.id, tenant.id))
+    .returning()
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'tenant.domain_set',
+    entity: 'tenant',
+    entityId: tenant.id,
+    before: tenant.customDomain ? { domain: tenant.customDomain } : undefined,
+    after: { domain },
+  })
+  return c.json({ domain: customDomainView(updated), warning })
+})
+
+resellerRoutes.delete('/domain', async (c) => {
+  const tenant = tenantOf(c)
+  if (tenant.customDomainCfId) {
+    await cfDeleteCustomHostname(tenant.customDomainCfId).catch(() => {})
+  }
+  const [updated] = await db
+    .update(tenants)
+    .set({
+      customDomain: null,
+      customDomainToken: null,
+      customDomainVerifiedAt: null,
+      customDomainCheckedAt: null,
+      customDomainCfId: null,
+    })
+    .where(eq(tenants.id, tenant.id))
+    .returning()
+  await recordAudit({
+    tenantId: tenant.id,
+    actorId: c.get('user')?.id,
+    action: 'tenant.domain_remove',
+    entity: 'tenant',
+    entityId: tenant.id,
+    before: { domain: tenant.customDomain },
+  })
+  return c.json({ domain: customDomainView(updated) })
+})
+
+resellerRoutes.post('/domain/verify', async (c) => {
+  const tenant = tenantOf(c)
+  if (!tenant.customDomain) return c.json({ error: 'Belum ada domain kustom yang diatur.' }, 400)
+  const result = await verifyCustomDomain(tenant)
+  const [updated] = await db
+    .update(tenants)
+    .set({
+      customDomainVerifiedAt: result.verified ? new Date() : null,
+      customDomainCheckedAt: new Date(),
+    })
+    .where(eq(tenants.id, tenant.id))
+    .returning()
+  if (result.verified) {
+    await recordAudit({
+      tenantId: tenant.id,
+      actorId: c.get('user')?.id,
+      action: 'tenant.domain_verify',
+      entity: 'tenant',
+      entityId: tenant.id,
+      after: { domain: tenant.customDomain },
+    })
+  }
+  return c.json({ domain: customDomainView(updated), verified: result.verified, checks: result.checks, detail: result.detail })
+})
+
 /* ------------------------------- promo ------------------------------- */
 
 resellerRoutes.get('/promo', async (c) => {
@@ -2975,7 +3102,7 @@ resellerRoutes.post('/support/:id/reply', async (c) => {
         brandColor: (tenant.brandJson as any)?.primary,
         ticketSubject: ticket.subject,
         body: body.body.trim(),
-        url: `${config.publicBaseUrl}/${tenant.slug}/app/bantuan`,
+        url: tenantUrl(tenant, '/app/bantuan'),
       }),
       { tenantId: tenant.id },
     )

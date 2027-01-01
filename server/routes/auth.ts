@@ -39,6 +39,7 @@ import {
 } from '../lib/two-factor'
 import { emailIdentity, rateLimit, requestIp, resetRateLimit } from '../middleware/rate-limit'
 import { recordAudit } from '../services/audit'
+import { tenantUrl } from '../services/custom-domain'
 import { queueMail, resetPasswordMail, welcomeMail } from '../services/mail'
 import type { AppEnv } from '../middleware/auth'
 
@@ -154,7 +155,7 @@ authRoutes.post('/register', async (c) => {
       to: email,
       name: body.name,
       brand: tenant.name,
-      url: `${config.publicBaseUrl}/${tenant.slug}/app`,
+      url: tenantUrl(tenant, '/app'),
       brandColor: (tenant.brandJson as any)?.primary,
     }),
   )
