@@ -19,7 +19,7 @@ import { errorHandler, notFound } from './middleware/error'
 import { authRoutes } from './routes/auth'
 import { integrationRoutes } from './routes/integrations'
 import { checkoutRoutes } from './routes/checkout'
-import { publicRoutes, verifyPageRoutes } from './routes/public'
+import { legacyVerifyRoutes, publicRoutes, verifyPageRoutes } from './routes/public'
 import { pushRoutes } from './routes/push'
 import { resellerRoutes } from './routes/reseller'
 import { studentRoutes } from './routes/student'
@@ -71,6 +71,7 @@ app.route('/api/t/:slug/admin', resellerRoutes)
 app.route('/api/t/:slug/student', studentRoutes)
 
 app.route('/v', verifyPageRoutes)
+app.route('/verify', legacyVerifyRoutes)
 
 // Service worker must never be cached by the browser, otherwise deployments
 // can leave old caches active indefinitely.

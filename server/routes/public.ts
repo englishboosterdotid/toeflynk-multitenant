@@ -2,9 +2,10 @@ import { and, asc, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { config } from '../config'
 import { db } from '../db/client'
-import { exams, packages, siteDocuments, tenants } from '../db/schema'
+import { exams, legacyVerifyLinks, packages, siteDocuments, tenants } from '../db/schema'
 import { findCertificate } from '../services/certificate'
 import { getCertificateTemplate } from '../services/certificate-template'
+import { legacyVerifyHref, renderLegacyVerifyHtml } from '../services/legacy-verify'
 import { qrPngBuffer, verifyUrl } from '../services/qr'
 import type { AppEnv } from '../middleware/auth'
 
@@ -170,4 +171,29 @@ verifyPageRoutes.get('/:code', async (c) => {
     <span>${esc(config.publicBaseUrl)}</span>
   </footer>
 </main></body></html>`)
+})
+
+/* Kompatibilitas tautan verifikasi lama: Toeflynk Next.js memakai /verify/<ExamResult.id>. */
+export const legacyVerifyRoutes = new Hono<AppEnv>()
+legacyVerifyRoutes.get('/:id', async (c) => {
+  const id = c.req.param('id')
+  const [link] = await db
+    .select()
+    .from(legacyVerifyLinks)
+    .where(eq(legacyVerifyLinks.oldResultId, id))
+    .limit(1)
+
+  const href = legacyVerifyHref(link)
+  if (href) return c.redirect(href, 302)
+  if (!link) return c.html(renderLegacyVerifyHtml({ found: false, code: id }), 404)
+
+  const [tenant] = await db.select().from(tenants).where(eq(tenants.id, link.tenantId)).limit(1)
+  return c.html(
+    renderLegacyVerifyHtml({
+      found: true,
+      link,
+      tenantName: tenant?.name ?? 'Toeflynk',
+      primary: tenant?.brandJson?.primary ?? null,
+    }),
+  )
 })

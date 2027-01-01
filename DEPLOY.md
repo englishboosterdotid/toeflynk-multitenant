@@ -478,3 +478,50 @@ LEGACY_DATABASE_URL=... DATABASE_URL=... bun run db:migrate-legacy
 Yang dipetakan: seller -> tenant (slug = username lama, tier & masa langganan ikut), student -> user + member `student`, 140 soal + 5 passage -> bank soal & template `TOEFL ITP — Format Lengkap (Bank Lama)` (50/40/50), produk `TOEFL_SIMULATION` -> exam + paket, order -> `orders` (+ `payments` bila ada uang masuk), kredit -> `entitlements`, sesi/ jawaban/ hasil -> `attempts` + `attempt_items` + `answers` + sertifikat. Password seller lama (bcrypt) tetap bisa dipakai login; siswa hasil migrasi memakai kata sandi acak sehingga masuk lewat **Lupa kata sandi**.
 
 Yang tidak dimigrasi: produk non-simulasi (kursus/e-book/workshop/coaching), akun demo seed lama (`user1..4@toeflynk.com`), `PromoCodeCredit`, `Customer`, `Notification`, data analytics/view, dan HTML microsite. Tenant dengan slug yang sudah ada di tujuan akan menolak migrasi (gunakan database kosong).
+
+### Kompatibilitas tautan verifikasi lama
+
+Aplikasi lama mencetak QR/tautan sertifikat ke `https://<domain>/verify/<ExamResult.id>`. Migrasi kini mengisi tabel `legacy_verify_links` untuk setiap hasil lama (26 pada data produksi), dan aplikasi baru melayani rute `/verify/:id`:
+
+- hasil lama yang punya sertifikat di aplikasi baru → redirect `302` ke `/v/<verify_code>`;
+- hasil lama tanpa sertifikat → halaman arsip "Hasil Ujian Terverifikasi" (nama, ujian, skor, tanggal, penyelenggara);
+- id tidak dikenal → halaman 404 "Hasil tidak ditemukan".
+
+Jadi QR yang sudah tercetak tetap berfungsi setelah cutover tanpa konfigurasi tambahan. Uji setelah migrasi:
+
+```bash
+# ambil satu id lama yang punya & tanpa sertifikat
+docker compose -f docker-compose.prod.yml exec db psql -U toeflynk -d toeflynk \
+  -c "select old_result_id, verify_code from legacy_verify_links order by (verify_code is null) limit 5"
+curl -i "https://<domain>/verify/<old_result_id>"      # 302 ke /v/<verify_code>, atau 200 halaman arsip
+```
+
+Catatan: path lama lain yang tidak punya padanan langsung (`/user/*`, `/student/*`, `/checkout/<orderId>`, `/product/<id>`) tidak dialihkan. `/login`, `/register`, `/forgot`, `/reset`, `/docs/api`, `/legal/*` sudah memakai path yang sama di aplikasi baru.
+
+### Runbook cutover produksi (dari Toeflynk lama)
+
+Lakukan di jam sepi. Prinsipnya: **database & container lama tidak diubah**, sehingga rollback cukup dengan mengembalikan DNS/nginx.
+
+1. **Backup** DB lama (`pg_dump`) dan simpan di luar server; catat jumlah baris `Order`, `ExamSession`, `ExamResult`, `StudentExamCredit`.
+2. **Siapkan stack baru** di database kosong (`docker-compose.prod.yml`, volume & project terpisah dari stack lama), isi `.env` produksi:
+   `NODE_ENV=production`, `PUBLIC_BASE_URL=https://toeflynk.com`, `POSTGRES_PASSWORD`, `SESSION_SECRET`, `CERT_HMAC_SECRET` (acak), `PAYMENT_PROVIDER=midtrans|xendit` + kunci produksi, `RESEND_API_KEY` + `MAIL_FROM` domain terverifikasi, `R2_*`, `VAPID_*`, `TRUST_PROXY=true`.
+   Jangan pakai `PAYMENT_PROVIDER=mock`; `bun run preflight` harus 0 gagal.
+3. **Migrasi**:
+   ```bash
+   DATABASE_URL=... bun run db:migrate
+   LEGACY_DATABASE_URL=... DATABASE_URL=... bun run db:migrate-legacy -- --dry-run
+   LEGACY_DATABASE_URL=... DATABASE_URL=... bun run db:migrate-legacy
+   ```
+   Cocokkan ringkasan dengan data lama (contoh data 2027-01: 7 tenant, 28 user, 26 attempt, 3640 jawaban, 3 sertifikat, 26 tautan verifikasi). `legacy_verify_links` harus berisi semua hasil lama.
+4. **Verifikasi sebelum DNS dipindah** (pakai `Host: toeflynk.com` ke port app baru, atau domain staging):
+   - `bun run preflight` dan `bun run smoke:api` (atau `curl /api/health`);
+   - login seller lama dengan password lama, login siswa lewat **Lupa kata sandi** (pastikan email sungguhan masuk);
+   - satu siklus ujian penuh: mulai → jawab → submit → skor → review → sertifikat → `/v/<kode>` dan `/verify/<id lama>`;
+   - checkout paket dengan pembayaran produksi (nominal kecil) sampai callback masuk;
+   - pastikan `MAIL_FROM`/Resend dan callback Midtrans/Xendit memakai domain baru.
+5. **Switch traffic**: arahkan nginx/DNS `toeflynk.com` + `www` ke stack baru. Jangan matikan stack lama.
+6. **Masa transisi 1–2 minggu**: biarkan `toeflynk-app` lama hidup di `127.0.0.1:3000` untuk rollback. Putuskan nasib 9 order `PENDING` lama (biarkan kedaluwarsa atau hubungi pembeli); order baru sudah masuk ke database baru.
+7. **Rollback**: kembalikan nginx/DNS ke `127.0.0.1:3000`. Data yang masuk ke database baru selama cutover tidak ikut kembali — catat order/attempt baru bila perlu dimigrasi ulang manual.
+8. **Setelah stabil**: arsipkan dump DB lama, hentikan container lama, dan perbarui `PUBLIC_BASE_URL`/callback bila domain berubah.
+
+Yang perlu dikomunikasikan ke seller/siswa: siswa memakai **Lupa kata sandi** (password lama tidak dimigrasi), alamat panel berubah dari `/user` & `/student` menjadi `/<slug>/admin` & `/<slug>/app`, serta produk non-simulasi (kursus/e-book/workshop/coaching) tidak ikut dimigrasi.

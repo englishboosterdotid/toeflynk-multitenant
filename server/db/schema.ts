@@ -891,6 +891,23 @@ export const certificates = pgTable(
   }),
 )
 
+/**
+ * Peta tautan verifikasi lama (Toeflynk Next.js: `/verify/<ExamResult.id>`) ke
+ * hasil migrasi, supaya QR dan tautan yang sudah tercetak tetap hidup setelah cutover.
+ * `verify_code` terisi bila hasil lama punya sertifikat di aplikasi baru.
+ */
+export const legacyVerifyLinks = pgTable('legacy_verify_links', {
+  oldResultId: text('old_result_id').primaryKey(),
+  tenantId: text('tenant_id').notNull(),
+  attemptId: text('attempt_id'),
+  verifyCode: text('verify_code'),
+  holderName: text('holder_name').notNull(),
+  examTitle: text('exam_title').notNull(),
+  totalScore: integer('total_score'),
+  takenAt: ts('taken_at'),
+  createdAt: created,
+})
+
 export const scoringProfiles = pgTable('scoring_profiles', {
   id: text('id').primaryKey(),
   tenantId: text('tenant_id'),

@@ -89,6 +89,7 @@ export function customDomainRoute(path: string, search: string, slug: string): D
     path.startsWith('/api/') ||
     path.startsWith('/assets/') ||
     path.startsWith('/v/') ||
+    path.startsWith('/verify/') ||
     path.startsWith('/uploads/') ||
     path.startsWith('/.well-known/') ||
     path === '/sw.js' ||

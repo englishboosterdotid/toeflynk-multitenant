@@ -987,6 +987,8 @@ try {
     const violationRows: any[] = []
     const eventRows: any[] = []
     const certificateRows: any[] = []
+    // peta /verify/<ExamResult.id> lama -> sertifikat/attempt baru
+    const legacyLinkRows: any[] = []
 
     // nomor sertifikat berurutan per tahun, melanjutkan yang sudah ada di target
     const existingCerts = await tx
@@ -1017,6 +1019,7 @@ try {
       const completed = session.status === 'COMPLETED'
       const attemptId = String(session.id)
       const attemptSuffix = attemptId.slice(-10)
+      let issuedVerifyCode: string | null = null
 
       const sessionAnswers = answersBySession.get(session.id) ?? []
       const answerByQuestion = new Map(sessionAnswers.map((a) => [a.questionId, a]))
@@ -1220,6 +1223,7 @@ try {
         certSeqByYear.set(year, seq)
         const serial = `TLK-${year}-${String(seq).padStart(6, '0')}`
         const verifyCode = newCode()
+        issuedVerifyCode = verifyCode
         const scoreLabel = String(result.totalScore)
         const payload = signPayload({
           serial,
@@ -1246,6 +1250,18 @@ try {
           revokedReason: null,
         })
       }
+
+      // tautan verifikasi lama (/verify/<ExamResult.id>) tetap bisa dibuka setelah cutover
+      legacyLinkRows.push({
+        oldResultId: String(result.id),
+        tenantId: product.tenantId,
+        attemptId,
+        verifyCode: issuedVerifyCode,
+        holderName: user.name,
+        examTitle: exam.title,
+        totalScore: result.totalScore != null ? Number(result.totalScore) : null,
+        takenAt: submittedAt,
+      })
     }
 
     await insertChunks(tx, s.attempts, attemptRows)
@@ -1255,6 +1271,7 @@ try {
     await insertChunks(tx, s.attemptViolations, violationRows)
     await insertChunks(tx, s.attemptEvents, eventRows)
     await insertChunks(tx, s.certificates, certificateRows)
+    await insertChunks(tx, s.legacyVerifyLinks, legacyLinkRows)
 
     summary = {
       tenants: tenants.map((t) => `${t.slug} (${t.tier}${t.status === 'expired' ? ', expired' : ''})`),
@@ -1274,6 +1291,7 @@ try {
       answers: answerRows.length,
       violations: violationRows.length,
       certificates: certificateRows.length,
+      legacyVerifyLinks: legacyLinkRows.length,
     }
 
     await tx.insert(s.auditLog).values({
