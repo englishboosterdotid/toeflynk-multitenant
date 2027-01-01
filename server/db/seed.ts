@@ -6,6 +6,7 @@ import { hashPassword } from '../lib/password'
 import { newCode, newId } from '../lib/ids'
 import { signPayload } from '../services/certificate'
 import { ITP_FULL_RAW, itpMap, toeicMap } from '../services/conversion'
+import { patchBlog } from './patch-blog'
 import { patchMarlins } from './patch-marlins'
 import type { ExamType, Option } from '../../shared/types'
 
@@ -585,6 +586,7 @@ export async function seed() {
 
   /* ------------------------ Marlins (Seafarers) ------------------------ */
   await patchMarlins()
+  await patchBlog()
 
   /* --------------------------- offering --------------------------- */
   const examA = newId('exm')

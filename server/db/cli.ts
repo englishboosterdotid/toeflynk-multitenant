@@ -11,6 +11,7 @@
  *   node dist/server/db/cli.js reset --yes
  */
 import { runMigrations } from './migrate'
+import { patchBlog } from './patch-blog'
 import { patchMarlins } from './patch-marlins'
 import { patchScoring } from './patch-scoring'
 import { rescore } from './rescore'
@@ -18,7 +19,7 @@ import { seed } from './seed'
 import { sql as pg } from './client'
 import { sweepExpiredOrders } from '../services/maintenance'
 
-const COMMANDS = ['migrate', 'seed', 'scoring', 'marlins', 'rescore', 'sweep', 'reset'] as const
+const COMMANDS = ['migrate', 'seed', 'scoring', 'marlins', 'blog', 'rescore', 'sweep', 'reset'] as const
 type Command = (typeof COMMANDS)[number]
 
 async function reset() {
@@ -72,6 +73,13 @@ async function main() {
       const result = await patchMarlins()
       console.log(
         `✓ data Marlins siap: profil ${result.profile ? 'dibuat' : 'ada'}, ${result.families} family baru, ${result.questions} soal baru, ${result.questionsUpdated} soal diperbarui, ${result.templates} template baru, offering ${result.offering ? 'dibuat' : 'ada'}`,
+      )
+      break
+    }
+    case 'blog': {
+      const result = await patchBlog()
+      console.log(
+        `✓ artikel blog: ${result.inserted} baru, ${result.skipped} sudah ada${result.slugs.length ? ` (${result.slugs.join(', ')})` : ''}`,
       )
       break
     }

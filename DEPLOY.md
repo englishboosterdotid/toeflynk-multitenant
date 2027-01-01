@@ -583,6 +583,15 @@ Migrasi `0023_p13_blog.sql` menambah tabel `blog_posts`. Satu tabel dipakai dua 
 - `/robots.txt` — mengizinkan `/`, menolak `/admin`, `/app/`, `/api/`, `/v/`, `/verify/`, `/checkout`, `/status-pesanan` (termasuk versi ber-slug), serta menunjuk `Sitemap: <base>/sitemap.xml`.
 - Setelah cutover, daftarkan `https://toeflynk.com/sitemap.xml` di Google Search Console.
 
+### Konten awal (seed artikel)
+
+Delapan artikel platform (6 Bahasa Indonesia + 2 versi English dengan slug sama untuk pasangan hreflang) tersedia sebagai data seed idempoten: `bun run db:blog` (atau otomatis ikut `bun run db:seed`). Artikel yang sudah ada **tidak ditimpa** — edit manual di panel admin aman dari seed ulang. Isi: perbedaan TOEFL ITP/iBT/TOEIC, struktur tes ITP, cara menghitung skor, tips skor 500 untuk melamar kerja, manfaat simulasi ujian, dan panduan IELTS pemula — semuanya saling bertaut dengan tautan internal.
+
+```bash
+# di server produksi (setelah cutover, kalau mau mulai dengan konten)
+docker compose -f docker-compose.prod.yml exec app node dist/server/db/cli.js blog
+```
+
 ### Panel admin
 
 - Superadmin: menu **Blog** di `/admin/blog` (API `GET/POST/PATCH/DELETE /api/admin/blog`, unggah sampul lewat `/api/admin/uploads`).
