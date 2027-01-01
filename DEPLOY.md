@@ -1,6 +1,6 @@
 # Deploy Toeflynk
 
-Runbook untuk menjalankan Toeflynk di satu VPS. Stack: **Postgres 16 + Node 22 + nginx**, semuanya lewat Docker Compose.
+Runbook untuk menjalankan Toeflynk di satu VPS. Stack: **Postgres 18 + Node 22 + nginx**, semuanya lewat Docker Compose.
 
 Prasyarat: Docker Engine 24+, Docker Compose v2, satu domain yang A-record-nya sudah diarahkan ke IP server.
 
