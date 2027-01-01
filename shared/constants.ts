@@ -47,3 +47,19 @@ export const SKILLS = [
   'pronunciation',
   'numbers',
 ] as const
+
+export interface MarlinsLevelBand {
+  min: number
+  level: string
+  description: string
+  tone: 'green' | 'blue' | 'amber' | 'orange' | 'red'
+}
+
+/** Ambang level default Marlins (persentase total). Dapat diubah dari panel Skoring. */
+export const DEFAULT_MARLINS_LEVELS: MarlinsLevelBand[] = [
+  { min: 85, level: 'Advanced', description: 'Sangat siap untuk peran senior di kapal', tone: 'green' },
+  { min: 70, level: 'Upper Intermediate', description: 'Siap untuk sebagian besar peran di kapal', tone: 'blue' },
+  { min: 55, level: 'Intermediate', description: 'Cukup untuk komunikasi kerja dasar', tone: 'amber' },
+  { min: 40, level: 'Elementary', description: 'Perlu penguatan kosakata dan tata bahasa maritim', tone: 'orange' },
+  { min: 0, level: 'Beginner', description: 'Perlu pelatihan bahasa Inggris dasar', tone: 'red' },
+]

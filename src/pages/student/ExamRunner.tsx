@@ -84,6 +84,8 @@ export default function ExamRunner() {
   const [textAnswers, setTextAnswers] = useState<Record<string, string>>({})
   const [blankAnswers, setBlankAnswers] = useState<Record<string, string[]>>({})
   const [audioAnswers, setAudioAnswers] = useState<Record<string, string>>({})
+  /** Penanda siswa sudah menyentuh jawaban (dipakai untuk ordering yang urutan awalnya sudah terisi). */
+  const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [recordingItemId, setRecordingItemId] = useState<string | null>(null)
   const [recordSeconds, setRecordSeconds] = useState(0)
   const [uploadingAudio, setUploadingAudio] = useState(false)
@@ -150,9 +152,14 @@ export default function ExamRunner() {
     const texts: Record<string, string> = {}
     const blanks: Record<string, string[]> = {}
     const audios: Record<string, string> = {}
+    const initialTouched: Record<string, boolean> = {}
     for (const item of data.items) {
-      if (item.response?.selected?.length) initial[item.id] = item.response.selected
-      else if (item.type === 'ordering') initial[item.id] = initialOrderingKeys({ optionsJson: item.options })
+      if (item.response?.selected?.length) {
+        initial[item.id] = item.response.selected
+        initialTouched[item.id] = true
+      } else if (item.type === 'ordering') {
+        initial[item.id] = initialOrderingKeys({ optionsJson: item.options })
+      }
       if (item.response?.text) texts[item.id] = item.response.text
       if (item.response?.blanks) blanks[item.id] = item.response.blanks
       if (item.response?.audioUrl) audios[item.id] = item.response.audioUrl
@@ -166,11 +173,16 @@ export default function ExamRunner() {
             textAnswers?: Record<string, string>
             blankAnswers?: Record<string, string[]>
             audioAnswers?: Record<string, string>
+            touched?: Record<string, boolean>
           }
           Object.assign(initial, draft.answers ?? {})
           Object.assign(texts, draft.textAnswers ?? {})
           Object.assign(blanks, draft.blankAnswers ?? {})
           Object.assign(audios, draft.audioAnswers ?? {})
+          Object.assign(initialTouched, draft.touched ?? {})
+          for (const item of data.items) {
+            if (item.type !== 'ordering' && (draft.answers?.[item.id]?.length ?? 0) > 0) initialTouched[item.id] = true
+          }
           pending.current = true
           setSyncState('pending')
         }
@@ -182,6 +194,7 @@ export default function ExamRunner() {
     setTextAnswers(texts)
     setBlankAnswers(blanks)
     setAudioAnswers(audios)
+    setTouched(initialTouched)
     setIntegrity(data.attempt.integrityScore)
   }, [data, draftKey])
 
@@ -190,11 +203,11 @@ export default function ExamRunner() {
   useEffect(() => {
     if (!attempt || attempt.status !== 'in_progress' || !hydrated.current || !draftKey) return
     try {
-      localStorage.setItem(draftKey, JSON.stringify({ answers, textAnswers, blankAnswers, audioAnswers, savedAt: Date.now() }))
+      localStorage.setItem(draftKey, JSON.stringify({ answers, textAnswers, blankAnswers, audioAnswers, touched, savedAt: Date.now() }))
     } catch {
       /* penyimpanan penuh / mode privat */
     }
-  }, [answers, textAnswers, blankAnswers, audioAnswers, attempt, draftKey])
+  }, [answers, textAnswers, blankAnswers, audioAnswers, touched, attempt, draftKey])
 
   useEffect(() => {
     if (!attempt || attempt.status !== 'in_progress') return
@@ -284,13 +297,17 @@ export default function ExamRunner() {
       if (!pending.current && !force) return true
       const seq = changeSeq.current
       const payload = items
-        .map((item) => ({
-          itemId: item.id,
-          selected: answers[item.id] ?? [],
-          blanks: blankAnswers[item.id] ?? undefined,
-          text: textAnswers[item.id] ?? undefined,
-          audioUrl: audioAnswers[item.id] ?? undefined,
-        }))
+        .map((item) => {
+          // Urutan awal soal ordering tidak dikirim sebagai jawaban sampai siswa menyentuhnya.
+          const untouchedOrdering = item.type === 'ordering' && !touched[item.id] && !item.response?.selected?.length
+          return {
+            itemId: item.id,
+            selected: untouchedOrdering ? [] : (answers[item.id] ?? []),
+            blanks: blankAnswers[item.id] ?? undefined,
+            text: textAnswers[item.id] ?? undefined,
+            audioUrl: audioAnswers[item.id] ?? undefined,
+          }
+        })
         .filter(
           (row) =>
             row.selected.length > 0 ||
@@ -342,7 +359,7 @@ export default function ExamRunner() {
         return false
       }
     },
-    [answers, attempt, blankAnswers, clearDraft, items, navigate, scheduleRetry, slug, textAnswers, audioAnswers],
+    [answers, attempt, blankAnswers, clearDraft, items, navigate, scheduleRetry, slug, textAnswers, audioAnswers, touched],
   )
 
   useEffect(() => {
@@ -655,10 +672,16 @@ export default function ExamRunner() {
     )
   }
 
-  const isAnswered = (item: Item) =>
-    (answers[item.id]?.length ?? 0) > 0 ||
-    (textAnswers[item.id]?.length ?? 0) > 0 ||
-    (blankAnswers[item.id]?.some((value) => value.trim().length > 0) ?? false)
+  const isAnswered = (item: Item) => {
+    if (item.type === 'ordering') return Boolean(touched[item.id]) || Boolean(item.response?.selected?.length)
+    return (
+      (answers[item.id]?.length ?? 0) > 0 ||
+      (textAnswers[item.id]?.length ?? 0) > 0 ||
+      (blankAnswers[item.id]?.some((value) => value.trim().length > 0) ?? false)
+    )
+  }
+  const markTouched = (itemId: string) =>
+    setTouched((prev) => (prev[itemId] ? prev : { ...prev, [itemId]: true }))
   const answeredCount = items.filter(isAnswered).length
 
   const setAnswer = (itemId: string, key: string, multi: boolean) => {
@@ -942,6 +965,7 @@ export default function ExamRunner() {
                   value={answers[current.id] ?? []}
                   onChange={(keys) => {
                     markPending()
+                    markTouched(current.id)
                     setAnswers((prev) => ({ ...prev, [current.id]: keys }))
                   }}
                 />

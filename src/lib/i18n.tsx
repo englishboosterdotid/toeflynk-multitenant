@@ -141,6 +141,8 @@ const id = {
     importTitle: 'Impor bank soal dari CSV', validating: 'Memeriksa…', validateFirst: 'Validasi dulu',
     importAgain: 'lagi', importHint1: 'Satu baris = satu soal. Kolom wajib:', importHint2: 'Opsi diisi',
     importHint3: 'Baris dengan', importHint4: 'yang sama otomatis berbagi satu passage/audio.',
+    importHintTypes:
+      'Kolom type: mc (default), multi, matching, cloze, ordering, essay, speaking. Matching memakai match_a…match_h untuk kolom kanan dan correct "A:C,B:A"; cloze memakai rumpang [[1]], [[2]] dan correct "A|B" atau teks "at|on"; ordering memakai correct urutan kunci "B,A,C".',
     chooseCsv: 'Pilih file CSV', downloadTemplate: 'Unduh template', csvContent: 'Isi CSV',
     csvPasteHint: 'Bisa juga tempel langsung dari spreadsheet.',
     importOk: 'Validasi lolos — siap diimpor', importDone: 'Impor selesai',
@@ -163,6 +165,8 @@ const id = {
     noBands: 'Belum ada band skor untuk profil ini.', noProfiles: 'Belum ada profil skor.',
     sectionCol: 'Bagian', levelCol: 'Level', correctRange: 'Benar (min–max)', scoreRange: 'Skor (min–max)',
     modeCol: 'Mode', savedLabel: 'Tersimpan', partsTypes: 'Part / tipe soal',
+    marlinsLevels: 'Ambang level Marlins', marlinsLevelsHint: 'Persentase total minimum untuk tiap level. Dipakai pada hasil ujian dan sertifikat.',
+    levelName: 'Nama level', minPercent: 'Minimal %', marlinsLevelsSaved: 'Ambang level tersimpan',
     payoutsSubtitle: '{resellers} reseller + {affiliates} afiliasi menunggu review',
     account: 'Rekening', proofLink: 'Bukti transfer', affiliatePayouts: 'Pencairan komisi afiliasi',
     affiliatePayoutsHint: 'Komisi sudah dipotong dari saldo reseller saat konversi. Persetujuan hanya mencatat pembayaran, bukan memotong saldo lagi.',
@@ -261,6 +265,11 @@ const id = {
     failed: 'Gagal', refunded: 'Dikembalikan', valid: 'Valid', revoked: 'Dicabut',
     approved: 'Disetujui', rejected: 'Ditolak', active: 'Aktif', suspended: 'Ditangguhkan',
     retired: 'Pensiun', easy: 'Mudah', medium: 'Sedang', hard: 'Sulit',
+  },
+  answer: {
+    pairFor: 'Pasangan untuk {key}', gap: 'Rumpang {n}', moveUp: 'Naikkan', moveDown: 'Turunkan',
+    dragHandle: 'Seret untuk memindahkan', orderingHint: 'Gunakan tombol panah untuk menyusun urutan yang benar dari atas ke bawah, atau seret baris untuk memindahkannya.',
+    clozeBankNote: 'Pilih kata dari bank kata untuk setiap rumpang bernomor.',
   },
   footer: { rights: 'Semua hak dilindungi.', powered: 'Ditenagai Toeflynk' },
 }
@@ -404,6 +413,8 @@ const en: typeof id = {
     importTitle: 'Import question bank from CSV', validating: 'Checking…', validateFirst: 'Validate first',
     importAgain: 'again', importHint1: 'One row = one question. Required columns:', importHint2: 'Options go in',
     importHint3: 'Rows with the same', importHint4: 'automatically share one passage/audio.',
+    importHintTypes:
+      'Column type: mc (default), multi, matching, cloze, ordering, essay, speaking. Matching uses match_a…match_h for the right column and correct "A:C,B:A"; cloze uses gaps [[1]], [[2]] and correct "A|B" or literal text "at|on"; ordering uses correct in key order "B,A,C".',
     chooseCsv: 'Choose CSV file', downloadTemplate: 'Download template', csvContent: 'CSV content',
     csvPasteHint: 'You can also paste directly from a spreadsheet.',
     importOk: 'Validation passed — ready to import', importDone: 'Import complete',
@@ -426,6 +437,8 @@ const en: typeof id = {
     noBands: 'No score bands for this profile yet.', noProfiles: 'No score profiles yet.',
     sectionCol: 'Section', levelCol: 'Level', correctRange: 'Correct (min–max)', scoreRange: 'Score (min–max)',
     modeCol: 'Mode', savedLabel: 'Saved', partsTypes: 'Parts / question types',
+    marlinsLevels: 'Marlins level thresholds', marlinsLevelsHint: 'Minimum total percentage for each level. Used on exam results and certificates.',
+    levelName: 'Level name', minPercent: 'Min %', marlinsLevelsSaved: 'Level thresholds saved',
     payoutsSubtitle: '{resellers} reseller + {affiliates} affiliate waiting for review',
     account: 'Account', proofLink: 'Transfer proof', affiliatePayouts: 'Affiliate commission payouts',
     affiliatePayoutsHint: 'Commission is already deducted from the reseller balance on conversion. Approval only records the payment, it does not deduct the balance again.',
@@ -524,6 +537,11 @@ const en: typeof id = {
     failed: 'Failed', refunded: 'Refunded', valid: 'Valid', revoked: 'Revoked',
     approved: 'Approved', rejected: 'Rejected', active: 'Active', suspended: 'Suspended',
     retired: 'Retired', easy: 'Easy', medium: 'Medium', hard: 'Hard',
+  },
+  answer: {
+    pairFor: 'Match for {key}', gap: 'Gap {n}', moveUp: 'Move up', moveDown: 'Move down',
+    dragHandle: 'Drag to reorder', orderingHint: 'Use the arrow buttons to put the items in the correct order from top to bottom, or drag a row to move it.',
+    clozeBankNote: 'Choose a word from the word bank for each numbered gap.',
   },
   footer: { rights: 'All rights reserved.', powered: 'Powered by Toeflynk' },
 }

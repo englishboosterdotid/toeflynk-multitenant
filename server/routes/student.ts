@@ -1367,7 +1367,14 @@ export async function finalizeAttempt(attemptId: string, opts: { force?: boolean
     : [null]
 
   let bands: ScoringBand[] = []
+  let profileConfig: unknown = null
   if (template?.scoringProfileId) {
+    const [profile] = await db
+      .select()
+      .from(scoringProfiles)
+      .where(eq(scoringProfiles.id, template.scoringProfileId))
+      .limit(1)
+    profileConfig = profile?.configJson ?? null
     const rows = await db
       .select()
       .from(scoreBands)
@@ -1391,6 +1398,7 @@ export async function finalizeAttempt(attemptId: string, opts: { force?: boolean
     answers: scored,
     bands,
     manualPending: false,
+    profileConfig,
   })
 
   const rawByPart: Record<string, number> = {}

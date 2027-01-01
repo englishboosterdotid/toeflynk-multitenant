@@ -981,6 +981,7 @@ export default function SuperBank() {
           <Alert tone="info">
             {t('super.importHint1')} <b>family</b>, <b>stem</b>, <b>correct</b>. {t('super.importHint2')}{' '}
             <b>option_a</b>…<b>option_h</b>. {t('super.importHint3')} <b>group</b> {t('super.importHint4')}
+            <span className="mt-1 block">{t('super.importHintTypes')}</span>
           </Alert>
 
           <div className="flex flex-wrap items-center gap-2">

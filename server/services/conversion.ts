@@ -11,7 +11,10 @@
  * - TOEIC L&R Listening 100 soal, Reading 100 soal, skor 5–495 per section
  */
 
+import { DEFAULT_MARLINS_LEVELS, type MarlinsLevelBand } from '../../shared/constants'
+
 export type ScoreLevel = { level: string; description: string; tone: 'green' | 'blue' | 'amber' | 'orange' | 'red' }
+export type { MarlinsLevelBand }
 
 /* ------------------------------ TOEFL ITP ------------------------------ */
 
@@ -108,21 +111,46 @@ export function ieltsLevel(band: number): ScoreLevel {
 
 /* ------------------------------- Marlins ------------------------------- */
 
+const TONES = ['green', 'blue', 'amber', 'orange', 'red'] as const
+
+/**
+ * Ambang level Marlins diambil dari `scoring_profiles.config_json.levels`
+ * (bisa diubah admin di halaman Skoring). Bila tidak ada, pakai default.
+ */
+export function marlinsLevelBands(config?: unknown): MarlinsLevelBand[] {
+  const raw = (config as { levels?: unknown } | null | undefined)?.levels
+  if (!Array.isArray(raw)) return DEFAULT_MARLINS_LEVELS
+  const parsed: MarlinsLevelBand[] = []
+  for (const item of raw) {
+    const row = (item ?? {}) as Partial<MarlinsLevelBand>
+    const min = Number(row.min)
+    const level = typeof row.level === 'string' ? row.level.trim() : ''
+    if (!Number.isFinite(min) || !level) continue
+    const tone = TONES.includes(row.tone as (typeof TONES)[number]) ? (row.tone as MarlinsLevelBand['tone']) : 'blue'
+    parsed.push({
+      min: Math.max(0, Math.min(100, Math.round(min))),
+      level: level.slice(0, 60),
+      description: typeof row.description === 'string' && row.description.trim() ? row.description.trim().slice(0, 200) : level,
+      tone,
+    })
+  }
+  if (!parsed.length) return DEFAULT_MARLINS_LEVELS
+  return parsed.sort((a, b) => b.min - a.min)
+}
+
 /** Marlins memakai persentase total 0–100; ambang lulus ditentukan perusahaan/flag state. */
-export function marlinsLevel(total: number): ScoreLevel {
-  if (total >= 85) return { level: 'Advanced', description: 'Sangat siap untuk peran senior di kapal', tone: 'green' }
-  if (total >= 70) return { level: 'Upper Intermediate', description: 'Siap untuk sebagian besar peran di kapal', tone: 'blue' }
-  if (total >= 55) return { level: 'Intermediate', description: 'Cukup untuk komunikasi kerja dasar', tone: 'amber' }
-  if (total >= 40) return { level: 'Elementary', description: 'Perlu penguatan kosakata dan tata bahasa maritim', tone: 'orange' }
-  return { level: 'Beginner', description: 'Perlu pelatihan bahasa Inggris dasar', tone: 'red' }
+export function marlinsLevel(total: number, config?: unknown): ScoreLevel {
+  const bands = marlinsLevelBands(config)
+  const hit = bands.find((band) => total >= band.min) ?? bands[bands.length - 1]
+  return { level: hit.level, description: hit.description, tone: hit.tone }
 }
 
 /* ------------------------------- helper ------------------------------- */
 
-export function levelFor(examType: string, total: number | null, band: number | null): ScoreLevel | null {
+export function levelFor(examType: string, total: number | null, band: number | null, config?: unknown): ScoreLevel | null {
   if (examType === 'toefl_itp' && total != null) return itpLevel(total)
   if (examType === 'toeic_lr' && total != null) return toeicLevel(total)
   if (examType === 'ielts_academic' && band != null) return ieltsLevel(band / 10)
-  if (examType === 'marlins' && total != null) return marlinsLevel(total)
+  if (examType === 'marlins' && total != null) return marlinsLevel(total, config)
   return null
 }

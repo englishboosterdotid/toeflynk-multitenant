@@ -1,6 +1,8 @@
-import { ArrowDown, ArrowUp } from 'lucide-react'
+import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react'
+import { useState } from 'react'
 import { formatMatchingPair, parseClozeStem, parseMatchingPairs } from '../../shared/questions'
 import type { Option } from '../../shared/types'
+import { useI18n } from '../lib/i18n'
 
 /**
  * Komponen jawaban bersama untuk tipe soal matching / cloze / ordering.
@@ -21,6 +23,7 @@ export function MatchingInput({
   onChange: (pairs: string[]) => void
   disabled?: boolean
 }) {
+  const { t } = useI18n()
   const map = parseMatchingPairs(value)
   const setPair = (leftKey: string, rightKey: string) => {
     const next = { ...map }
@@ -49,13 +52,13 @@ export function MatchingInput({
             <span className="leading-relaxed">{option.text}</span>
           </div>
           <select
-            aria-label={`Pasangan untuk ${option.key}`}
+            aria-label={t('answer.pairFor', { key: option.key })}
             className="input w-full py-1.5 text-sm sm:w-56"
             disabled={disabled}
             value={map[option.key] ?? ''}
             onChange={(event) => setPair(option.key, event.target.value)}
           >
-            <option value="">— pilih pasangan —</option>
+            <option value="">—</option>
             {right.map((choice) => (
               <option key={choice.key} value={choice.key}>
                 {choice.key}. {choice.text}
@@ -83,6 +86,7 @@ export function ClozeInput({
   onChange: (patch: { selected?: string[]; blanks?: string[] }) => void
   disabled?: boolean
 }) {
+  const { t } = useI18n()
   const { segments, blanks: count } = parseClozeStem(stem)
   const bankMode = options.length > 0
 
@@ -107,7 +111,7 @@ export function ClozeInput({
             return (
               <select
                 key={i}
-                aria-label={`Rumpang ${index + 1}`}
+                aria-label={t('answer.gap', { n: index + 1 })}
                 className="input mx-1 inline-block w-auto min-w-28 px-2 py-1 align-baseline text-sm"
                 disabled={disabled}
                 value={selected[index] ?? ''}
@@ -125,7 +129,7 @@ export function ClozeInput({
           return (
             <input
               key={i}
-              aria-label={`Rumpang ${index + 1}`}
+              aria-label={t('answer.gap', { n: index + 1 })}
               type="text"
               className="input mx-1 inline-block w-auto min-w-28 px-2 py-1 align-baseline text-sm"
               disabled={disabled}
@@ -136,11 +140,7 @@ export function ClozeInput({
           )
         })}
       </p>
-      {bankMode ? (
-        <p className="mt-2 text-[11px] text-ink-400">
-          Pilih kata dari bank kata untuk setiap rumpang bernomor.
-        </p>
-      ) : null}
+      {bankMode ? <p className="mt-2 text-[11px] text-ink-400">{t('answer.clozeBankNote')}</p> : null}
     </div>
   )
 }
@@ -156,6 +156,9 @@ export function OrderingInput({
   onChange: (keys: string[]) => void
   disabled?: boolean
 }) {
+  const { t } = useI18n()
+  const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const [overIndex, setOverIndex] = useState<number | null>(null)
   const optionMap = new Map(options.map((option) => [option.key, option.text]))
   const order = value.length === options.length && value.every((key) => optionMap.has(key))
     ? value
@@ -169,19 +172,63 @@ export function OrderingInput({
     onChange(next)
   }
 
+  const moveTo = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0 || from >= order.length || to >= order.length) return
+    const next = [...order]
+    const [item] = next.splice(from, 1)
+    next.splice(to, 0, item)
+    onChange(next)
+  }
+
   return (
     <div className="space-y-2">
-      <p className="text-[11px] text-ink-400">Gunakan tombol panah untuk menyusun urutan yang benar dari atas ke bawah.</p>
+      <p className="text-[11px] text-ink-400">{t('answer.orderingHint')}</p>
       {order.map((key, index) => (
-        <div key={key} className="flex items-center gap-3 rounded-xl border border-ink-200 px-3 py-2.5 text-sm">
+        <div
+          key={key}
+          draggable={!disabled}
+          onDragStart={(event) => {
+            if (disabled) return
+            setDragIndex(index)
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('text/plain', key)
+          }}
+          onDragOver={(event) => {
+            if (disabled || dragIndex === null) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'move'
+            setOverIndex(index)
+          }}
+          onDrop={(event) => {
+            if (disabled || dragIndex === null) return
+            event.preventDefault()
+            moveTo(dragIndex, index)
+            setDragIndex(null)
+            setOverIndex(null)
+          }}
+          onDragEnd={() => {
+            setDragIndex(null)
+            setOverIndex(null)
+          }}
+          className={`flex items-center gap-3 rounded-xl border bg-white px-3 py-2.5 text-sm transition ${
+            overIndex === index && dragIndex !== null && dragIndex !== index ? 'border-brand-500 ring-2 ring-brand-100' : 'border-ink-200'
+          } ${dragIndex === index ? 'opacity-60' : ''}`}
+        >
           <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-50 text-xs font-bold text-brand-700">
             {index + 1}
           </span>
           <span className="flex-1 leading-relaxed">{optionMap.get(key) ?? key}</span>
+          <span
+            className={`hidden shrink-0 text-ink-300 sm:block ${disabled ? '' : 'cursor-grab active:cursor-grabbing'}`}
+            title={t('answer.dragHandle')}
+            aria-hidden
+          >
+            <GripVertical size={15} />
+          </span>
           <div className="flex items-center gap-1">
             <button
               type="button"
-              aria-label="Naikkan"
+              aria-label={t('answer.moveUp')}
               disabled={disabled || index === 0}
               onClick={() => move(index, -1)}
               className="rounded-md p-1.5 text-ink-500 hover:bg-ink-100 disabled:opacity-30"
@@ -190,7 +237,7 @@ export function OrderingInput({
             </button>
             <button
               type="button"
-              aria-label="Turunkan"
+              aria-label={t('answer.moveDown')}
               disabled={disabled || index === order.length - 1}
               onClick={() => move(index, 1)}
               className="rounded-md p-1.5 text-ink-500 hover:bg-ink-100 disabled:opacity-30"

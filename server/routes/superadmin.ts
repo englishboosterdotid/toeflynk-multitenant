@@ -530,7 +530,7 @@ superRoutes.get('/bank', async (c) => {
 
 /** Downloadable starter file — mirrors the parser's accepted headers. */
 superRoutes.get('/bank/import/template', (c) => {
-  const familyCode = c.req.query('family') || 'itp-listening-short'
+  const familyCode = c.req.query('family') || 'itp.listening.short'
   return c.body(importTemplateCsv(familyCode), 200, {
     'Content-Type': 'text/csv; charset=utf-8',
     'Content-Disposition': `attachment; filename="bank-soal-template.csv"`,
@@ -697,6 +697,34 @@ superRoutes.get('/scoring-profiles', async (c) => {
   return c.json({
     profiles: profiles.map((p) => ({ ...p, bands: bands.filter((b) => b.profileId === p.id) })),
   })
+})
+
+superRoutes.patch('/scoring-profiles/:id', async (c) => {
+  const body = z
+    .object({
+      levels: z
+        .array(
+          z.object({
+            min: z.number().int().min(0).max(100),
+            level: z.string().trim().min(1).max(60),
+            description: z.string().trim().max(200).optional(),
+            tone: z.enum(['green', 'blue', 'amber', 'orange', 'red']).optional(),
+          }),
+        )
+        .min(1)
+        .max(10),
+    })
+    .parse(await c.req.json())
+  const [profile] = await db.select().from(scoringProfiles).where(eq(scoringProfiles.id, c.req.param('id'))).limit(1)
+  if (!profile) return c.json({ error: 'not_found' }, 404)
+  const config = (profile.configJson ?? {}) as Record<string, unknown>
+  const levels = [...body.levels].sort((a, b) => b.min - a.min)
+  const [updated] = await db
+    .update(scoringProfiles)
+    .set({ configJson: { ...config, levels } })
+    .where(eq(scoringProfiles.id, profile.id))
+    .returning()
+  return c.json({ profile: updated })
 })
 
 superRoutes.patch('/score-bands/:id', async (c) => {

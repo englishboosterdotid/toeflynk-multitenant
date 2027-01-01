@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { EXAM_TYPE_LABEL, QUESTION_TYPE_LABEL, SECTION_KIND_LABEL } from '../shared/types'
 import { formatScore, scoreAttempt, type ScoringBand } from '../server/services/scoring'
-import { levelFor, marlinsLevel } from '../server/services/conversion'
+import { levelFor, marlinsLevel, marlinsLevelBands } from '../server/services/conversion'
 import { RESULT_EXPORT_HEADERS, sectionScoreLabel } from '../server/services/results-export'
 
 function blueprint() {
@@ -130,5 +130,48 @@ describe('Marlins: level & label', () => {
     expect(sectionScoreLabel('marlins', 75)).toBe('75%')
     expect(sectionScoreLabel('marlins', null)).toBe('')
     expect(sectionScoreLabel('toefl_itp', 58)).toBe('58')
+  })
+})
+
+describe('Marlins: ambang level dapat dikonfigurasi', () => {
+  const custom = {
+    total: 'percentage',
+    levels: [
+      { min: 90, level: 'Master Mariner', description: 'Siap ujian perusahaan besar', tone: 'green' },
+      { min: 60, level: 'Deck Ready', description: 'Siap tugas dek', tone: 'blue' },
+      { min: 0, level: 'Cadet', description: 'Masih belajar', tone: 'red' },
+    ],
+  }
+
+  test('marlinsLevel memakai config levels, fallback ke default', () => {
+    expect(marlinsLevel(92, custom).level).toBe('Master Mariner')
+    expect(marlinsLevel(75, custom).level).toBe('Deck Ready')
+    expect(marlinsLevel(10, custom)).toEqual({ level: 'Cadet', description: 'Masih belajar', tone: 'red' })
+    expect(marlinsLevel(75, null).level).toBe('Upper Intermediate')
+    expect(marlinsLevel(75, { levels: [] }).level).toBe('Upper Intermediate')
+    expect(marlinsLevel(75, { levels: [{ min: 'x', level: '' }] }).level).toBe('Upper Intermediate')
+  })
+
+  test('marlinsLevelBands mengurutkan menurun dan membersihkan nilai', () => {
+    const bands = marlinsLevelBands({ levels: [{ min: 10, level: 'Low' }, { min: 120, level: 'High' }] })
+    expect(bands.map((b) => [b.level, b.min])).toEqual([
+      ['High', 100],
+      ['Low', 10],
+    ])
+    expect(levelFor('marlins', 65, null, custom)?.level).toBe('Deck Ready')
+  })
+
+  test('scoreAttempt meneruskan profileConfig ke penentuan level', () => {
+    const outcome = scoreAttempt({
+      examType: 'marlins',
+      blueprint: blueprint(),
+      items: items(),
+      answers: answers(['ql0', 'ql1', 'ql2', 'qg0', 'qg1', 'qg2']),
+      bands: [],
+      manualPending: false,
+      profileConfig: custom,
+    })
+    expect(outcome.total).toBe(60)
+    expect(outcome.level?.level).toBe('Deck Ready')
   })
 })

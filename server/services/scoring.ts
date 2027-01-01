@@ -71,6 +71,8 @@ export function scoreAttempt(params: {
   answers: Map<string, { correct: boolean; manualScore?: number | null }>
   bands: ScoringBand[]
   manualPending: boolean
+  /** configJson profil penilaian (mis. ambang level Marlins). */
+  profileConfig?: unknown
 }): ScoreOutcome {
   const { blueprint, items, answers, bands } = params
   const parts: ScoreOutcome['parts'] = []
@@ -169,7 +171,7 @@ export function scoreAttempt(params: {
     if (totalMax > 0) total = Math.round((totalRaw / totalMax) * 100)
   }
 
-  return { sections, total, band, level: levelFor(params.examType, total, band), needsManualGrading, parts }
+  return { sections, total, band, level: levelFor(params.examType, total, band, params.profileConfig), needsManualGrading, parts }
 }
 
 export function formatScore(examType: ExamType, outcome: ScoreOutcome): string {

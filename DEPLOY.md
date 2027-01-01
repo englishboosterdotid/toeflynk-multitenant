@@ -298,7 +298,13 @@ Skrip tersedia di `scripts/backup-db.sh` dan `scripts/restore-db.sh` (memakai `d
 
 # restore (PERINGATAN: menimpa data yang ada)
 ./scripts/restore-db.sh /var/backups/toeflynk/toeflynk-20261218-020000.dump.gz
+
+# uji restore berkala ke database sementara (tidak menyentuh database aktif)
+./scripts/verify-backup.sh
+./scripts/verify-backup.sh /var/backups/toeflynk/toeflynk-20261218-020000.dump.gz
 ```
+
+`scripts/verify-backup.sh` membuat (atau memakai) dump, memeriksa integritas gzip, memulihkannya ke database sementara di container yang sama, memastikan tabel inti (`tenants`, `users`, `exam_templates`, `scoring_profiles`, `question_bank`, `attempts`) ada, lalu menghapus database sementara itu. Jalankan minimal sebulan sekali dan setelah perubahan skema besar.
 
 Contoh cron harian pukul 02.00:
 
@@ -332,6 +338,19 @@ Uji restore secara berkala di database terpisah (bukan produksi): `./scripts/res
 - **Rate limit & cache bersifat in-memory per proses.** Satu container `app` sudah cukup untuk skala awal. Jika menjalankan lebih dari satu instance/replika, pindahkan penyimpanan rate limit (dan worker berkala: sapuan order, retry email/webhook, pengingat) ke Redis atau jalankan worker di satu instance saja.
 - **Backup** wajib sebelum migrasi besar; migrasi berjalan otomatis saat boot dan tidak di-rollback otomatis.
 - **Email/WhatsApp**: isi `RESEND_API_KEY` dan (opsional) `WHATSAPP_GATEWAY_URL`/`WHATSAPP_GATEWAY_TOKEN` di produksi; tanpa itu pengiriman hanya masuk log dan `/api/health` melaporkan `mail: "console"` / `whatsapp: "console"`.
+
+## Domain kustom tenant (Cloudflare for SaaS) — belum aktif
+
+Saat ini setiap tenant dilayani di path `/<slug>` pada domain utama. Domain kustom per tenant (mis. `ujian.lpkcerdas.id`) membutuhkan integrasi eksternal **Cloudflare for SaaS** dan belum diaktifkan di aplikasi (belum ada kolom domain di database maupun resolusi host di middleware).
+
+Bila nanti diaktifkan, prasyarat di sisi Cloudflare:
+
+1. Aktifkan Cloudflare for SaaS pada zone, arahkan fallback origin ke server aplikasi (atau tunnel yang sama), dan buat API token dengan izin SSL/DNS custom hostnames.
+2. Tambahkan kolom domain kustom per tenant + verifikasi status hostname (pending/active) dan UI di Pengaturan reseller.
+3. Resolusi tenant di middleware: bila `Host` bukan domain utama, cari tenant berdasarkan domain kustom; bila tidak cocok kembalikan 404.
+4. Terbitkan sertifikat melalui Cloudflare (otomatis) dan pastikan `PUBLIC_BASE_URL` untuk link sertifikat/QR memakai domain tenant yang sedang diakses.
+
+Sampai fitur ini ada, gunakan subdomain utama atau reverse proxy sendiri yang memetakan domain kustom ke path `/<slug>` tenant.
 
 ## Web Push (VAPID)
 
