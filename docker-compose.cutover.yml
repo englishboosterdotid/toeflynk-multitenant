@@ -20,7 +20,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-toeflynk}
     volumes:
-      - toeflynk_new_pgdata:/var/lib/postgresql/data
+      # Postgres 18 image: mount /var/lib/postgresql (data di subdirektori
+      # per-versi, kompatibel pg_upgrade) — BUKAN /var/lib/postgresql/data.
+      - toeflynk_new_pgdata:/var/lib/postgresql
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-toeflynk} -d ${POSTGRES_DB:-toeflynk}']
       interval: 10s
@@ -59,6 +61,19 @@ services:
       R2_BUCKET: ${R2_BUCKET:-toeflynk}
       R2_PUBLIC_BASE_URL: ${R2_PUBLIC_BASE_URL:-}
       R2_ENDPOINT: ${R2_ENDPOINT:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      PLATFORM_HOSTS: ${PLATFORM_HOSTS:-}
+      CUSTOM_DOMAIN_CNAME_TARGET: ${CUSTOM_DOMAIN_CNAME_TARGET:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_ZONE_ID: ${CLOUDFLARE_ZONE_ID:-}
+      WHATSAPP_GATEWAY_URL: ${WHATSAPP_GATEWAY_URL:-}
+      WHATSAPP_GATEWAY_TOKEN: ${WHATSAPP_GATEWAY_TOKEN:-}
+      AI_PROVIDER: ${AI_PROVIDER:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
       UPLOAD_DIR: /app/public/uploads
       TRUST_PROXY: 'true'
     volumes:

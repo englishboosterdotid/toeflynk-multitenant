@@ -36,7 +36,13 @@ HEALTH_URL="http://127.0.0.1:3002/api/health"
 
 # --- Prasyarat ---------------------------------------------------------------
 [ -f .env ] || { echo "✗ .env tidak ada — salin .env.example lalu isi (POSTGRES_PASSWORD, SESSION_SECRET, CERT_HMAC_SECRET, PUBLIC_BASE_URL, kunci pembayaran/email)." >&2; exit 1; }
-set -a; . ./.env; set +a
+# Baca per kunci (bukan `source`) supaya nilai ber-spasi seperti MAIL_FROM tidak memecah shell.
+envget() { grep -E "^$1=" .env | tail -1 | cut -d= -f2-; }
+POSTGRES_PASSWORD="$(envget POSTGRES_PASSWORD)"
+SESSION_SECRET="$(envget SESSION_SECRET)"
+CERT_HMAC_SECRET="$(envget CERT_HMAC_SECRET)"
+PUBLIC_BASE_URL="$(envget PUBLIC_BASE_URL)"
+PAYMENT_PROVIDER="$(envget PAYMENT_PROVIDER)"
 : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD wajib di .env}"
 : "${SESSION_SECRET:?SESSION_SECRET wajib di .env}"
 : "${CERT_HMAC_SECRET:?CERT_HMAC_SECRET wajib di .env}"
