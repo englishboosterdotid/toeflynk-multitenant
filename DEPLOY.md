@@ -155,6 +155,15 @@ Respons yang diharapkan:
 
 Kalau `db` bukan `"up"`, periksa `POSTGRES_PASSWORD` dan pastikan container `db` healthy.
 
+Sebelum membuka akses publik (atau setelah mengubah `.env`), jalankan preflight. Skrip ini memeriksa `SESSION_SECRET`/`CERT_HMAC_SECRET` (bukan default), `PUBLIC_BASE_URL`, kredensial pembayaran, email, R2, VAPID, domain kustom, `TRUST_PROXY`, koneksi database, dan migrasi tertunda — keluar dengan kode 1 bila ada butir gagal:
+
+```bash
+# di dalam container produksi (sudah dibundel saat build)
+docker compose -f docker-compose.prod.yml exec app node dist/server/preflight.js
+# di mesin dev/CI
+bun run preflight
+```
+
 ## 5. Isi data awal
 
 Image produksi menyertakan CLI database. Seed membuat part family, template ujian,
@@ -224,15 +233,27 @@ R2_PUBLIC_BASE_URL=https://cdn.toeflynk.id
 
 ## 9. Backup
 
-Database adalah satu-satunya state yang tidak bisa direkonstruksi.
+Database adalah satu-satunya state yang tidak bisa direkonstruksi. `scripts/backup-db.sh` membuat dump `pg_dump -Fc` terkompresi, menghapus backup lebih tua dari `BACKUP_RETAIN_DAYS` (default 14 hari), dan menyalin ke penyimpanan objek bila `BACKUP_RCLONE_REMOTE` (rclone) atau `BACKUP_S3_BUCKET` (+ opsional `BACKUP_S3_ENDPOINT_URL` untuk R2) diisi:
+
+```bash
+# uji manual
+BACKUP_RCLONE_REMOTE=r2:toeflynk-backup ./scripts/backup-db.sh /var/backups/toeflynk
+```
+
+Contoh cron lengkap dengan salinan off-site dan alert bila gagal (ping ke Healthchecks.io; tidak ada ping dalam 24 jam = notifikasi):
 
 ```bash
 # /etc/cron.d/toeflynk-backup
-30 2 * * * root docker compose -f /opt/toeflynk/docker-compose.prod.yml exec -T db \
-  pg_dump -U toeflynk -Fc toeflynk > /var/backups/toeflynk-$(date +\%F).dump
+SHELL=/bin/bash
+# 02:30 dump harian → R2 → ping sukses/gagal
+30 2 * * * root cd /opt/toeflynk && BACKUP_RCLONE_REMOTE=r2:toeflynk-backup ./scripts/backup-db.sh /var/backups/toeflynk >> /var/log/toeflynk-backup.log 2>&1 && curl -fsS -m 10 --retry 3 https://hc-ping.com/<uuid-backup> || curl -fsS -m 10 --retry 3 https://hc-ping.com/<uuid-backup>/fail
+# 03:15 uji restore mingguan ke database sementara (Minggu)
+15 3 * * 0 root cd /opt/toeflynk && ./scripts/verify-backup.sh /var/backups/toeflynk/$(ls -t /var/backups/toeflynk | head -1) >> /var/log/toeflynk-restore.log 2>&1 && curl -fsS -m 10 https://hc-ping.com/<uuid-restore> || curl -fsS -m 10 https://hc-ping.com/<uuid-restore>/fail
 ```
 
-Simpan di luar server (S3/R2/B2). Uji restore secara berkala:
+- `scripts/verify-backup.sh` memulihkan dump ke database sementara `toeflynk_restore_check_*`, memeriksa tabel inti (`tenants`, `users`, `exam_templates`, `scoring_profiles`, `question_bank`, `attempts`), lalu menghapus database sementara itu — database aktif tidak tersentuh.
+- Simpan juga salinan `.env` (termasuk kunci VAPID dan `CERT_HMAC_SECRET`) di password manager; tanpa itu backup database tidak cukup untuk memulihkan sesi, sertifikat, dan push.
+- Restore manual ke database aktif:
 
 ```bash
 docker compose -f docker-compose.prod.yml exec -T db \
@@ -248,6 +269,14 @@ docker compose -f docker-compose.prod.yml up -d --build
 ```
 
 Migrasi baru diterapkan otomatis saat container start. Kalau migrasi gagal, container tidak akan naik — periksa `logs app`, perbaiki, lalu ulangi.
+
+Setelah container sehat, jalankan smoke test API (health, login superadmin/owner/siswa demo, bank tipe soal baru, profil Marlins, domain kustom, latihan listening):
+
+```bash
+docker compose -f docker-compose.prod.yml exec app node dist/server/smoke-api.js
+# atau di mesin dev/CI terhadap server lokal:
+bun run smoke:api
+```
 
 Rollback cepat:
 
