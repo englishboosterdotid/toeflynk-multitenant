@@ -3,7 +3,7 @@ import { db } from '../db/client'
 import { partFamilies, questionBank, questionGroups } from '../db/schema'
 import { newId } from '../lib/ids'
 import { cell, parseTable, type CsvTable, type CsvRow } from '../lib/csv'
-import { formatMatchingPair, parseClozeStem } from '../../shared/questions'
+import { formatMatchingPair, normalizeStem, parseClozeStem } from '../../shared/questions'
 import type { Option, QuestionExtra, QuestionType } from '../../shared/types'
 
 /**
@@ -53,7 +53,10 @@ export interface ImportResult {
   groupsCreated: number
   questionsCreated: number
   skipped: number
+  /** Baris valid yang dilewati karena stem-nya duplikat (sudah ada di bank atau di file yang sama). */
+  duplicates: number
   issues: ImportIssue[]
+  warnings: ImportIssue[]
 }
 
 function optionList(table: CsvTable, row: CsvRow): Option[] {
@@ -158,7 +161,17 @@ export async function importQuestionCsv(
   const issues: ImportIssue[] = []
 
   if (table.rows.length === 0) {
-    return { ok: false, dryRun, families: 0, groupsCreated: 0, questionsCreated: 0, skipped: 0, issues: [{ line: 1, message: 'CSV kosong atau tidak memiliki baris data' }] }
+    return {
+      ok: false,
+      dryRun,
+      families: 0,
+      groupsCreated: 0,
+      questionsCreated: 0,
+      skipped: 0,
+      duplicates: 0,
+      issues: [{ line: 1, message: 'CSV kosong atau tidak memiliki baris data' }],
+      warnings: [],
+    }
   }
 
   // Resolve every family code up front so we fail fast with a useful message.
@@ -174,6 +187,8 @@ export async function importQuestionCsv(
 
   interface PlannedQuestion {
     familyId: string
+    familyCode: string
+    line: number
     groupKey: string
     stem: string
     options: Option[]
@@ -308,6 +323,8 @@ export async function importQuestionCsv(
 
     planned.push({
       familyId: family.id,
+      familyCode: code,
+      line: row.line,
       groupKey,
       stem,
       options: opts,
@@ -322,14 +339,54 @@ export async function importQuestionCsv(
     })
   }
 
+  // Deteksi duplikat: stem setara yang sudah ada di bank (family sama) atau muncul
+  // lebih dari sekali di file yang sama. Baris duplikat dilewati dengan peringatan.
+  const familyIds = [...new Set(planned.map((q) => q.familyId))]
+  const existingRows = familyIds.length
+    ? await db
+        .select({ familyId: questionBank.familyId, stem: questionBank.stem })
+        .from(questionBank)
+        .where(inArray(questionBank.familyId, familyIds))
+    : []
+  const existingKeys = new Set(existingRows.map((row) => `${row.familyId}::${normalizeStem(row.stem)}`))
+  const seenKeys = new Set<string>()
+  const warnings: ImportIssue[] = []
+  const unique: PlannedQuestion[] = []
+  for (const question of planned) {
+    const key = `${question.familyId}::${normalizeStem(question.stem)}`
+    if (existingKeys.has(key)) {
+      warnings.push({
+        line: question.line,
+        family: question.familyCode,
+        message: 'Duplikat: soal dengan stem yang sama sudah ada di bank — dilewati',
+      })
+      continue
+    }
+    if (seenKeys.has(key)) {
+      warnings.push({
+        line: question.line,
+        family: question.familyCode,
+        message: 'Duplikat: stem yang sama muncul lebih dari sekali di file ini — dilewati',
+      })
+      continue
+    }
+    seenKeys.add(key)
+    unique.push(question)
+  }
+
+  const usedGroupKeys = new Set(unique.filter((q) => q.groupKey).map((q) => `${q.familyId}::${q.groupKey}`))
+  const groupsToCreate = [...groups.entries()].filter(([id]) => usedGroupKeys.has(id))
+
   const base: ImportResult = {
     ok: issues.length === 0,
     dryRun,
-    families: new Set(planned.map((q) => q.familyId)).size,
-    groupsCreated: groups.size,
-    questionsCreated: planned.length,
-    skipped: table.rows.length - planned.length,
+    families: new Set(unique.map((q) => q.familyId)).size,
+    groupsCreated: groupsToCreate.length,
+    questionsCreated: unique.length,
+    skipped: table.rows.length - unique.length,
+    duplicates: planned.length - unique.length,
     issues: issues.slice(0, 100),
+    warnings: warnings.slice(0, 100),
   }
 
   // A dry run reports what *would* happen; a real run refuses partial data so
@@ -340,7 +397,7 @@ export async function importQuestionCsv(
     const groupIdByKey = new Map<string, string>()
 
     let position = 0
-    for (const [id, group] of groups) {
+    for (const [id, group] of groupsToCreate) {
       const groupId = newId('grp')
       groupIdByKey.set(id, groupId)
       await tx.insert(questionGroups).values({
@@ -354,7 +411,7 @@ export async function importQuestionCsv(
       })
     }
 
-    const values = planned.map((question) => ({
+    const values = unique.map((question) => ({
       id: newId('qst'),
       familyId: question.familyId,
       groupId: question.groupKey ? groupIdByKey.get(`${question.familyId}::${question.groupKey}`) ?? null : null,

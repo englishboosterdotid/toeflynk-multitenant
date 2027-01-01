@@ -7,6 +7,7 @@ import {
   initialOrderingKeys,
   listeningTranscript,
   normalizeBlankText,
+  normalizeStem,
   parseClozeStem,
   parseMatchingPairs,
   questionPrompt,
@@ -208,5 +209,14 @@ describe('listening: transcript & prompt', () => {
       'Listen to the audio and answer the question.',
     )
     expect(listeningTranscript({ transcript: '   ' })).toBeNull()
+  })
+})
+
+describe('deteksi duplikat: normalizeStem', () => {
+  test('menyamakan huruf besar, spasi ganda, dan spasi tepi', () => {
+    expect(normalizeStem('  The ship   ___ at noon. ')).toBe('the ship ___ at noon.')
+    expect(normalizeStem('THE SHIP ___ AT NOON.')).toBe(normalizeStem('the ship ___ at noon.'))
+    expect(normalizeStem('Different stem')).not.toBe(normalizeStem('the ship ___ at noon.'))
+    expect(normalizeStem('')).toBe('')
   })
 })

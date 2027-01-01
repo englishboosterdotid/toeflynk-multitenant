@@ -84,6 +84,14 @@ export interface ObjectiveQuestion {
   extraJson?: QuestionExtra | null
 }
 
+/** Bentuk kanonis stem untuk deteksi duplikat: huruf kecil, spasi dirapikan. */
+export function normalizeStem(stem: string): string {
+  return String(stem ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+}
+
 /** Teks audio untuk soal listening (dari `extra.transcript`), atau null bila bukan soal listening. */
 export function listeningTranscript(extra?: QuestionExtra | null): string | null {
   const transcript = String(extra?.transcript ?? '').trim()

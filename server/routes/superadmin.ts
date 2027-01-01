@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, ilike, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { z } from 'zod'
@@ -32,6 +32,8 @@ import type { AppEnv } from '../middleware/auth'
 import { rateLimit } from '../middleware/rate-limit'
 import { exportBankCsv, restoreBankCsv } from '../services/bank-backup'
 import { importQuestionCsv, importTemplateCsv } from '../services/bank-import'
+import { normalizeStem } from '../../shared/questions'
+import type { QuestionType } from '../../shared/types'
 import {
   AffiliatePayoutError,
   listAffiliatePayoutsForAdmin,
@@ -521,12 +523,61 @@ superRoutes.delete('/parts/:id', async (c) => {
 
 /* --------------------------- question bank --------------------------- */
 
+const BANK_TYPES = ['mc', 'multi', 'essay', 'speaking', 'matching', 'cloze', 'ordering']
+const BANK_DIFFICULTIES = ['easy', 'medium', 'hard']
+const BANK_STATUSES = ['active', 'retired']
+
+/** Cari soal lain di family yang sama dengan stem setara (abaikan huruf besar & spasi ganda). */
+async function findDuplicateQuestion(familyId: string, stem: string) {
+  const normalized = normalizeStem(stem)
+  const [row] = await db
+    .select({
+      id: questionBank.id,
+      familyId: questionBank.familyId,
+      stem: questionBank.stem,
+      type: questionBank.type,
+      status: questionBank.status,
+    })
+    .from(questionBank)
+    .where(
+      and(
+        eq(questionBank.familyId, familyId),
+        sql`lower(regexp_replace(btrim(${questionBank.stem}), '\\s+', ' ', 'g')) = ${normalized}`,
+      ),
+    )
+    .limit(1)
+  return row ?? null
+}
+
 superRoutes.get('/bank', async (c) => {
-  const familyId = c.req.query('familyId')
-  const rows = familyId
-    ? await db.select().from(questionBank).where(eq(questionBank.familyId, familyId)).orderBy(desc(questionBank.createdAt))
-    : await db.select().from(questionBank).orderBy(desc(questionBank.createdAt)).limit(300)
-  return c.json({ questions: rows })
+  const familyId = c.req.query('familyId') || undefined
+  const q = c.req.query('q')?.trim() || undefined
+  const type = c.req.query('type') || undefined
+  const difficulty = c.req.query('difficulty') || undefined
+  const status = c.req.query('status') || undefined
+  const page = Math.max(1, Number(c.req.query('page')) || 1)
+  const limit = Math.min(200, Math.max(1, Number(c.req.query('limit')) || 50))
+
+  const filters = []
+  if (familyId) filters.push(eq(questionBank.familyId, familyId))
+  if (q) {
+    const pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`
+    filters.push(ilike(questionBank.stem, pattern))
+  }
+  if (type && BANK_TYPES.includes(type)) filters.push(eq(questionBank.type, type as QuestionType))
+  if (difficulty && BANK_DIFFICULTIES.includes(difficulty)) filters.push(eq(questionBank.difficulty, difficulty))
+  if (status && BANK_STATUSES.includes(status)) filters.push(eq(questionBank.status, status))
+  const where = filters.length ? and(...filters) : undefined
+
+  const [countRow] = await db.select({ n: sql<number>`count(*)::int` }).from(questionBank).where(where)
+  const rows = await db
+    .select()
+    .from(questionBank)
+    .where(where)
+    .orderBy(desc(questionBank.createdAt))
+    .limit(limit)
+    .offset((page - 1) * limit)
+  return c.json({ questions: rows, total: countRow?.n ?? 0, page, limit })
 })
 
 /** Downloadable starter file — mirrors the parser's accepted headers. */
@@ -596,45 +647,62 @@ const bankSchema = z.object({
 })
 
 superRoutes.post('/bank', async (c) => {
-  const body = bankSchema.parse(await c.req.json())
+  const body = bankSchema.extend({ allowDuplicate: z.boolean().optional() }).parse(await c.req.json())
+  const { allowDuplicate, ...data } = body
+  if (!allowDuplicate) {
+    const duplicate = await findDuplicateQuestion(data.familyId, data.stem)
+    if (duplicate) {
+      return c.json({ error: 'Soal dengan stem yang sama sudah ada di bank ini.', duplicate }, 409)
+    }
+  }
   const [created] = await db
     .insert(questionBank)
     .values({
       id: newId('qst'),
-      familyId: body.familyId,
-      groupId: body.groupId ?? null,
-      type: body.type,
-      stem: body.stem,
-      optionsJson: body.options,
-      correctJson: body.correct,
-      extraJson: body.extra ?? null,
-      audioUrl: body.audioUrl ?? null,
-      imageUrl: body.imageUrl ?? null,
-      difficulty: body.difficulty,
-      explanation: body.explanation ?? null,
-      tags: body.tags,
+      familyId: data.familyId,
+      groupId: data.groupId ?? null,
+      type: data.type,
+      stem: data.stem,
+      optionsJson: data.options,
+      correctJson: data.correct,
+      extraJson: data.extra ?? null,
+      audioUrl: data.audioUrl ?? null,
+      imageUrl: data.imageUrl ?? null,
+      difficulty: data.difficulty,
+      explanation: data.explanation ?? null,
+      tags: data.tags,
     })
     .returning()
   return c.json({ question: created }, 201)
 })
 
 superRoutes.patch('/bank/:id', async (c) => {
-  const body = bankSchema.partial().parse(await c.req.json())
-  const patch: Record<string, any> = { ...body }
-  if (body.options) {
-    patch.optionsJson = body.options
+  const body = bankSchema.partial().extend({ allowDuplicate: z.boolean().optional() }).parse(await c.req.json())
+  const { allowDuplicate, ...data } = body
+  const [existing] = await db.select().from(questionBank).where(eq(questionBank.id, c.req.param('id'))).limit(1)
+  if (!existing) return c.json({ error: 'Soal tidak ditemukan' }, 404)
+
+  if (!allowDuplicate && (data.stem !== undefined || data.familyId !== undefined)) {
+    const duplicate = await findDuplicateQuestion(data.familyId ?? existing.familyId, data.stem ?? existing.stem)
+    if (duplicate && duplicate.id !== existing.id) {
+      return c.json({ error: 'Soal dengan stem yang sama sudah ada di bank ini.', duplicate }, 409)
+    }
+  }
+
+  const patch: Record<string, any> = { ...data }
+  if (data.options) {
+    patch.optionsJson = data.options
     delete patch.options
   }
-  if (body.correct) {
-    patch.correctJson = body.correct
+  if (data.correct) {
+    patch.correctJson = data.correct
     delete patch.correct
   }
-  if (body.extra !== undefined) {
-    patch.extraJson = body.extra
+  if (data.extra !== undefined) {
+    patch.extraJson = data.extra
     delete patch.extra
   }
-  const [updated] = await db.update(questionBank).set(patch).where(eq(questionBank.id, c.req.param('id'))).returning()
-  if (!updated) return c.json({ error: 'Soal tidak ditemukan' }, 404)
+  const [updated] = await db.update(questionBank).set(patch).where(eq(questionBank.id, existing.id)).returning()
   return c.json({ question: updated })
 })
 

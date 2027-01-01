@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, ChevronDown, ChevronUp, Download, FileText, Headphones, Image as ImageIcon, Pencil, Plus, RotateCcw, Trash2, Upload, XCircle } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
-import { Alert, Badge, Button, Field, Input, Modal, Select, Spinner, Tabs, Textarea } from '../../components/ui'
-import { api } from '../../lib/api'
+import { CheckCircle2, ChevronDown, ChevronUp, Download, FileText, Headphones, Image as ImageIcon, Pencil, Plus, RotateCcw, Search, Trash2, Upload, XCircle } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, Badge, Button, Field, Input, Modal, Pager, Select, Spinner, Tabs, Textarea } from '../../components/ui'
+import { api, ApiError } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 import { clozeBlankCount, formatMatchingPair, parseMatchingPairs } from '../../../shared/questions'
 import { SuperLayout } from './SuperLayout'
 
 const OPTION_KEYS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+const PAGE_SIZE = 50
 
 interface ImportIssue {
   line: number
@@ -22,7 +23,9 @@ interface ImportResult {
   groupsCreated: number
   questionsCreated: number
   skipped: number
+  duplicates: number
   issues: ImportIssue[]
+  warnings: ImportIssue[]
 }
 
 interface Family {
@@ -98,6 +101,13 @@ export default function SuperBank() {
 
   const [tab, setTab] = useState<'questions' | 'groups'>('questions')
   const [familyId, setFamilyId] = useState('')
+  const [searchInput, setSearchInput] = useState('')
+  const [search, setSearch] = useState('')
+  const [typeFilter, setTypeFilter] = useState('')
+  const [difficultyFilter, setDifficultyFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [page, setPage] = useState(1)
+  const [duplicate, setDuplicate] = useState<{ id: string; stem: string; status: string } | null>(null)
   const [editing, setEditing] = useState<Question | null>(null)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState({ ...blankQuestion })
@@ -120,9 +130,27 @@ export default function SuperBank() {
     queryFn: () => api.get<{ families: Family[] }>('/api/admin/families'),
   })
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearch(searchInput.trim())
+      setPage(1)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [searchInput])
+
   const questions = useQuery({
-    queryKey: ['super-bank', familyId],
-    queryFn: () => api.get<{ questions: Question[] }>(`/api/admin/bank${familyId ? `?familyId=${familyId}` : ''}`),
+    queryKey: ['super-bank', familyId, search, typeFilter, difficultyFilter, statusFilter, page],
+    queryFn: () => {
+      const params = new URLSearchParams()
+      if (familyId) params.set('familyId', familyId)
+      if (search) params.set('q', search)
+      if (typeFilter) params.set('type', typeFilter)
+      if (difficultyFilter) params.set('difficulty', difficultyFilter)
+      if (statusFilter) params.set('status', statusFilter)
+      params.set('page', String(page))
+      params.set('limit', String(PAGE_SIZE))
+      return api.get<{ questions: Question[]; total: number; page: number; limit: number }>(`/api/admin/bank?${params.toString()}`)
+    },
   })
 
   const groups = useQuery({
@@ -142,7 +170,7 @@ export default function SuperBank() {
   }
 
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: (opts: { allowDuplicate?: boolean } = {}) => {
       const cleanOptions = form.options.filter((o) => o.text.trim())
       const cleanRight = form.matchRight.filter((o) => o.text.trim())
       const blanks = form.type === 'cloze' ? clozeBlankCount(form.stem) : 0
@@ -182,15 +210,25 @@ export default function SuperBank() {
         explanation: form.explanation || null,
         tags: [],
       }
-      return editing ? api.patch(`/api/admin/bank/${editing.id}`, payload) : api.post('/api/admin/bank', payload)
+      const body = { ...payload, allowDuplicate: opts.allowDuplicate ?? false }
+      return editing ? api.patch(`/api/admin/bank/${editing.id}`, body) : api.post('/api/admin/bank', body)
     },
     onSuccess: () => {
       refresh()
       setCreating(false)
       setEditing(null)
+      setDuplicate(null)
       setError('')
     },
-    onError: (err) => setError(err instanceof Error ? err.message : t('super.saveQuestionError')),
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        setDuplicate(((err.data as { duplicate?: { id: string; stem: string; status: string } } | undefined)?.duplicate) ?? null)
+        setError(err.message)
+        return
+      }
+      setDuplicate(null)
+      setError(err instanceof Error ? err.message : t('super.saveQuestionError'))
+    },
   })
 
   const remove = useMutation({
@@ -249,6 +287,7 @@ export default function SuperBank() {
   const openCreate = () => {
     setForm({ ...blankQuestion, familyId: familyId || families.data?.families[0]?.id || '' })
     setCreating(true)
+    setDuplicate(null)
     setError('')
   }
 
@@ -274,6 +313,7 @@ export default function SuperBank() {
       explanation: question.explanation ?? '',
     })
     setEditing(question)
+    setDuplicate(null)
     setError('')
   }
 
@@ -380,6 +420,16 @@ export default function SuperBank() {
   })()
 
   const rows = questions.data?.questions ?? []
+  const total = questions.data?.total ?? rows.length
+  const hasFilter = Boolean(search || typeFilter || difficultyFilter || statusFilter)
+  const resetFilters = () => {
+    setSearchInput('')
+    setSearch('')
+    setTypeFilter('')
+    setDifficultyFilter('')
+    setStatusFilter('')
+    setPage(1)
+  }
   const modalOpen = creating || Boolean(editing)
 
   return (
@@ -388,13 +438,20 @@ export default function SuperBank() {
         <div className="flex flex-wrap items-center gap-2">
           <Tabs
             tabs={[
-              { id: 'questions' as const, label: t('super.addQuestion'), count: rows.length },
+              { id: 'questions' as const, label: t('super.addQuestion'), count: total },
               { id: 'groups' as const, label: t('super.group'), count: groups.data?.groups.length ?? 0 },
             ]}
             value={tab}
             onChange={setTab}
           />
-          <Select value={familyId} onChange={(e) => setFamilyId(e.target.value)} className="w-64 py-1.5 text-xs">
+          <Select
+            value={familyId}
+            onChange={(e) => {
+              setFamilyId(e.target.value)
+              setPage(1)
+            }}
+            className="w-64 py-1.5 text-xs"
+          >
             <option value="">{t('super.allPartTypes')}</option>
             {(families.data?.families ?? []).map((family) => (
               <option key={family.id} value={family.id}>
@@ -424,6 +481,69 @@ export default function SuperBank() {
         </div>
       </div>
 
+      {tab === 'questions' ? (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="relative min-w-56 flex-1">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+            <Input
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder={t('super.searchStem')}
+              aria-label={t('super.searchStem')}
+              className="py-1.5 pl-8 text-xs"
+            />
+          </div>
+          <Select
+            value={typeFilter}
+            onChange={(e) => {
+              setTypeFilter(e.target.value)
+              setPage(1)
+            }}
+            className="w-36 py-1.5 text-xs"
+            aria-label={t('super.questionType')}
+          >
+            <option value="">{t('super.allTypes')}</option>
+            {['mc', 'multi', 'matching', 'cloze', 'ordering', 'essay', 'speaking'].map((type) => (
+              <option key={type} value={type}>
+                {type}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={difficultyFilter}
+            onChange={(e) => {
+              setDifficultyFilter(e.target.value)
+              setPage(1)
+            }}
+            className="w-36 py-1.5 text-xs"
+            aria-label={t('super.difficulty')}
+          >
+            <option value="">{t('super.allDifficulties')}</option>
+            <option value="easy">{t('status.easy')}</option>
+            <option value="medium">{t('status.medium')}</option>
+            <option value="hard">{t('status.hard')}</option>
+          </Select>
+          <Select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value)
+              setPage(1)
+            }}
+            className="w-36 py-1.5 text-xs"
+            aria-label={t('common.status')}
+          >
+            <option value="">{t('super.allStatuses')}</option>
+            <option value="active">{t('status.active')}</option>
+            <option value="retired">{t('status.retired')}</option>
+          </Select>
+          {hasFilter ? (
+            <Button variant="ghost" className="px-3 py-1.5 text-xs" onClick={resetFilters}>
+              {t('super.resetFilter')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
       {error && !modalOpen && !groupOpen ? <Alert tone="error">{error}</Alert> : null}
 
       {tab === 'questions' ? (
@@ -439,6 +559,7 @@ export default function SuperBank() {
             </Button>
           </div>
         ) : (
+          <div>
           <div className="table-wrap">
             <table className="table">
               <thead>
@@ -492,6 +613,10 @@ export default function SuperBank() {
               </tbody>
             </table>
           </div>
+          {total > PAGE_SIZE ? (
+            <Pager page={page} total={total} limit={PAGE_SIZE} onPage={setPage} label="soal" labelEn="questions" />
+          ) : null}
+          </div>
         )
       ) : groups.isLoading ? (
         <Spinner label={t('common.loading')} />
@@ -527,6 +652,7 @@ export default function SuperBank() {
         onClose={() => {
           setCreating(false)
           setEditing(null)
+          setDuplicate(null)
         }}
         title={editing ? t('common.edit') : t('super.addQuestion')}
         wide
@@ -541,7 +667,7 @@ export default function SuperBank() {
             >
               {t('common.cancel')}
             </Button>
-            <Button onClick={() => save.mutate()} disabled={save.isPending || !canSave}>
+            <Button onClick={() => save.mutate({})} disabled={save.isPending || !canSave}>
               {t('common.save')}
             </Button>
           </>
@@ -900,7 +1026,23 @@ export default function SuperBank() {
             />
           </Field>
 
-          {error ? <Alert tone="error">{error}</Alert> : null}
+          {duplicate ? (
+            <Alert tone="warn">
+              <p className="font-semibold">{t('super.duplicateWarning')}</p>
+              <p className="mt-1 text-xs">
+                {t('super.duplicateDetail')}: “{duplicate.stem.slice(0, 180)}”
+              </p>
+              <Button
+                variant="soft"
+                className="mt-2 px-3 py-1.5 text-xs"
+                disabled={save.isPending}
+                onClick={() => save.mutate({ allowDuplicate: true })}
+              >
+                {t('super.saveAnyway')}
+              </Button>
+            </Alert>
+          ) : null}
+          {error && !duplicate ? <Alert tone="error">{error}</Alert> : null}
         </div>
       </Modal>
 
@@ -1036,12 +1178,29 @@ export default function SuperBank() {
                     : t('super.importIssues', { n: importResult.issues.length })}
                 </p>
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-ink-600 sm:grid-cols-4">
+              <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-ink-600 sm:grid-cols-5">
                 <div><span className="font-bold text-ink-900">{importResult.questionsCreated}</span> {t('super.questionsCount')}</div>
                 <div><span className="font-bold text-ink-900">{importResult.groupsCreated}</span> {t('super.groupsCount')}</div>
                 <div><span className="font-bold text-ink-900">{importResult.families}</span> {t('super.familiesCount')}</div>
                 <div><span className="font-bold text-ink-900">{importResult.skipped}</span> {t('super.skippedCount')}</div>
+                <div><span className="font-bold text-ink-900">{importResult.duplicates}</span> {t('super.duplicatesCount')}</div>
               </div>
+
+              {importResult.duplicates > 0 ? (
+                <p className="mt-2 text-[11px] font-semibold text-amber-700">
+                  {t('super.importDuplicates', { n: importResult.duplicates })}
+                </p>
+              ) : null}
+              {(importResult.warnings ?? []).length > 0 ? (
+                <ul className="mt-1 max-h-32 space-y-1 overflow-auto">
+                  {(importResult.warnings ?? []).map((warning, index) => (
+                    <li key={index} className="text-[11px] text-amber-700">
+                      {t('super.row')} {warning.line}
+                      {warning.family ? ` (${warning.family})` : ''}: {warning.message}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
 
               {importResult.issues.length > 0 ? (
                 <ul className="mt-2 max-h-48 space-y-1 overflow-auto">
