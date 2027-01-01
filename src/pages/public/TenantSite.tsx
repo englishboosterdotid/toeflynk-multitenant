@@ -82,6 +82,7 @@ export default function TenantSite() {
             <span className="truncate text-sm font-extrabold">{data.tenant.name}</span>
           </Link>
           <div className="flex items-center gap-2">
+            <a href={`/${slug}/blog`} className="btn-ghost hidden text-xs sm:inline-flex">Blog</a>
             <LanguageToggle />
             {membership ? (
               <Link

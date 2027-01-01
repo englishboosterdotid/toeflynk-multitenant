@@ -72,7 +72,7 @@ export function isReservedDomain(domain: string): boolean {
 
 /* ------------------------------ routing di domain kustom ------------------------------ */
 
-const TENANT_ROOTS = ['/app', '/admin', '/masuk', '/daftar', '/lupa', '/checkout', '/status-pesanan']
+const TENANT_ROOTS = ['/app', '/admin', '/masuk', '/daftar', '/lupa', '/checkout', '/status-pesanan', '/blog']
 const GLOBAL_ROOTS = ['/login', '/register', '/forgot', '/reset', '/docs', '/legal', '/keamanan']
 
 export type DomainRoute = { action: 'next' } | { action: 'redirect'; location: string } | { action: 'notFound' }
@@ -103,6 +103,10 @@ export function customDomainRoute(path: string, search: string, slug: string): D
   if (path === prefix || path.startsWith(`${prefix}/`)) return { action: 'next' }
   if (/\.[a-z0-9]+$/i.test(path)) return { action: 'notFound' }
   if (path === '/') return { action: 'redirect', location: `${prefix}${search}` }
+  // blog bahasa Inggris ikut dipetakan ke prefix tenant
+  if (path === '/en/blog' || path.startsWith('/en/blog/')) {
+    return { action: 'redirect', location: `${prefix}${path}${search}` }
+  }
   const scoped = TENANT_ROOTS.find((root) => path === root || path.startsWith(`${root}/`))
   if (scoped) return { action: 'redirect', location: `${prefix}${path}${search}` }
   if (GLOBAL_ROOTS.some((root) => path === root || path.startsWith(`${root}/`))) return { action: 'next' }

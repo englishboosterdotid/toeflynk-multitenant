@@ -908,6 +908,40 @@ export const legacyVerifyLinks = pgTable('legacy_verify_links', {
   createdAt: created,
 })
 
+/** Artikel blog. `tenantId` null = blog platform (toeflynk.com/blog), terisi = blog tenant. */
+export const blogPosts = pgTable(
+  'blog_posts',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id'),
+    locale: text('locale').$type<'id' | 'en'>().notNull().default('id'),
+    slug: text('slug').notNull(),
+    title: text('title').notNull(),
+    excerpt: text('excerpt').notNull().default(''),
+    content: text('content').notNull(),
+    coverImageUrl: text('cover_image_url'),
+    category: text('category').notNull().default(''),
+    categorySlug: text('category_slug').notNull().default(''),
+    tagsJson: jsonb('tags_json').$type<string[]>().notNull().default([]),
+    authorName: text('author_name').notNull().default(''),
+    seoTitle: text('seo_title'),
+    seoDescription: text('seo_description'),
+    ogImageUrl: text('og_image_url'),
+    canonicalUrl: text('canonical_url'),
+    status: text('status').$type<'draft' | 'published'>().notNull().default('draft'),
+    publishedAt: ts('published_at'),
+    readingMinutes: integer('reading_minutes').notNull().default(1),
+    createdBy: text('created_by'),
+    updatedBy: text('updated_by'),
+    createdAt: created,
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => ({
+    slugIdx: uniqueIndex('blog_posts_scope_slug_idx').on(t.tenantId, t.locale, t.slug),
+    listIdx: index('blog_posts_scope_status_idx').on(t.tenantId, t.status, t.publishedAt),
+  }),
+)
+
 export const scoringProfiles = pgTable('scoring_profiles', {
   id: text('id').primaryKey(),
   tenantId: text('tenant_id'),

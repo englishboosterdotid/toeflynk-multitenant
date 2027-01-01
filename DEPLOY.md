@@ -525,3 +525,38 @@ Lakukan di jam sepi. Prinsipnya: **database & container lama tidak diubah**, seh
 8. **Setelah stabil**: arsipkan dump DB lama, hentikan container lama, dan perbarui `PUBLIC_BASE_URL`/callback bila domain berubah.
 
 Yang perlu dikomunikasikan ke seller/siswa: siswa memakai **Lupa kata sandi** (password lama tidak dimigrasi), alamat panel berubah dari `/user` & `/student` menjadi `/<slug>/admin` & `/<slug>/app`, serta produk non-simulasi (kursus/e-book/workshop/coaching) tidak ikut dimigrasi.
+
+## SEO & Blog (platform dan tenant)
+
+Migrasi `0023_p13_blog.sql` menambah tabel `blog_posts`. Satu tabel dipakai dua level: `tenant_id` kosong = blog platform (`toeflynk.com/blog`, dikelola superadmin), `tenant_id` terisi = blog tenant (`/<slug>/blog`, dikelola reseller). Slug unik per (scope, bahasa), jadi artikel Indonesia dan Inggris boleh memakai slug yang sama untuk pasangan hreflang.
+
+**Rekomendasi bahasa (SEO):** tulis artikel utama dalam **Bahasa Indonesia** (pasar utama, kata kunci seperti "TOEFL ITP", "TOEIC", "IELTS"), lalu buat versi **English dengan slug yang sama** bila topiknya layak dilayani pasar internasional. Setiap artikel satu bahasa; bila keduanya terbit, halaman otomatis memancarkan `hreflang` id/en/x-default. Jangan menaruh dua bahasa dalam satu artikel.
+
+### URL publik (server-rendered, tanpa JS)
+
+| Halaman | Platform | Tenant |
+| --- | --- | --- |
+| Daftar | `/blog`, `/en/blog` | `/<slug>/blog`, `/<slug>/en/blog` |
+| Artikel | `/blog/<slug>`, `/en/blog/<slug>` | `/<slug>/blog/<slug>`, `/<slug>/en/blog/<slug>` |
+| Kategori | `/blog/kategori/<slug-kategori>` | `/<slug>/blog/kategori/<slug-kategori>` |
+| RSS | `/blog/rss.xml` | `/<slug>/blog/rss.xml` |
+
+- Konten Markdown dirender di server dengan HTML di-escape lebih dulu dan URL divalidasi (`javascript:` ditolak). Didukung: `##` subjudul, paragraf, `**tebal**`, `*miring*`, `` `kode` ``, daftar `-`/`1.`, kutipan `>`, `---`, blok kode ```, tautan, gambar.
+- Setiap artikel memuat canonical, OG/Twitter, `article:published_time`/`modified_time`, JSON-LD `BlogPosting` + `BreadcrumbList`. Daftar memuat JSON-LD `Blog` + breadcrumb. Beranda platform memuat `Organization` + `WebSite`; halaman tenant `EducationalOrganization`.
+- Draf dan artikel tidak dikenal mengembalikan 404; kategori kosong 404 (menghindari thin content). Halaman blog memakai `<meta name="robots" content="noindex">` hanya pada 404.
+- Domain kustom tenant: `/blog` dan `/en/blog` dialihkan ke `/<slug>/blog` dan `/<slug>/en/blog`.
+
+### Sitemap & robots
+
+- `/sitemap.xml` — sitemap index: `/sitemap-pages.xml` + `/<slug>/sitemap.xml` untuk setiap tenant berstatus `active`.
+- `/sitemap-pages.xml` — beranda platform, daftar blog (id + en bila ada artikel EN), semua artikel platform yang terbit (dengan `lastmod`).
+- `/<slug>/sitemap.xml` — halaman tenant + daftar blog + artikel tenant yang terbit.
+- `/robots.txt` — mengizinkan `/`, menolak `/admin`, `/app/`, `/api/`, `/v/`, `/verify/`, `/checkout`, `/status-pesanan` (termasuk versi ber-slug), serta menunjuk `Sitemap: <base>/sitemap.xml`.
+- Setelah cutover, daftarkan `https://toeflynk.com/sitemap.xml` di Google Search Console.
+
+### Panel admin
+
+- Superadmin: menu **Blog** di `/admin/blog` (API `GET/POST/PATCH/DELETE /api/admin/blog`, unggah sampul lewat `/api/admin/uploads`).
+- Reseller: menu **Blog** di `/<slug>/admin/blog` (API `GET/POST/PATCH/DELETE /api/t/<slug>/admin/blog`, unggah sampul lewat `/api/t/<slug>/admin/uploads`).
+- Field: judul, slug (otomatis dari judul), bahasa, kategori, tag, penulis, ringkasan, isi Markdown, gambar sampul, status draf/terbit, tanggal terbit, judul & deskripsi SEO (dengan penghitung panjang ideal 30–60 / 70–160 karakter), URL kanonis, OG image.
+- Semua aksi tulis tercatat di `audit_log` (`blog.create`, `blog.update`, `blog.delete`). Ringkasan otomatis dibuat dari isi bila dikosongkan; waktu baca dihitung dari jumlah kata.

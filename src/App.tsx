@@ -57,6 +57,8 @@ const SuperScoring = lazy(() => import('./pages/superadmin/Scoring'))
 const SuperOrders = lazy(() => import('./pages/superadmin/Orders'))
 const SuperPayouts = lazy(() => import('./pages/superadmin/Payouts'))
 const SuperAudit = lazy(() => import('./pages/superadmin/Audit'))
+const SuperBlog = lazy(() => import('./pages/superadmin/Blog'))
+const ResellerBlog = lazy(() => import('./pages/reseller/Blog'))
 const SuperMonitoring = lazy(() => import('./pages/superadmin/Monitoring'))
 const SuperPlans = lazy(() => import('./pages/superadmin/Plans'))
 const SuperWebhooks = lazy(() => import('./pages/superadmin/Webhooks'))
@@ -273,6 +275,14 @@ export default function App() {
           element={
             <RequireSuperadmin>
               <SuperAudit />
+            </RequireSuperadmin>
+          }
+        />
+        <Route
+          path="/admin/blog"
+          element={
+            <RequireSuperadmin>
+              <SuperBlog />
             </RequireSuperadmin>
           }
         />
@@ -546,6 +556,14 @@ export default function App() {
           element={
             <RequireStaff>
               <ResellerSubscription />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/:slug/admin/blog"
+          element={
+            <RequireStaff>
+              <ResellerBlog />
             </RequireStaff>
           }
         />

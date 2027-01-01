@@ -23,6 +23,7 @@ export default function Landing() {
           <nav className="hidden items-center gap-6 text-sm font-medium text-ink-600 md:flex">
             <a href="#fitur" className="hover:text-ink-900">{t('platform.featuresTitle')}</a>
             <a href="#demo" className="hover:text-ink-900">{t('platform.demoTitle')}</a>
+            <a href="/blog" className="hover:text-ink-900">Blog</a>
             <Link to="/lpkcerdas" className="hover:text-ink-900">Demo site</Link>
           </nav>
           <div className="flex items-center gap-2">

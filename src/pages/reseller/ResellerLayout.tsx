@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   Megaphone,
+  Newspaper,
   Package,
   RotateCcw,
   School,
@@ -58,6 +59,7 @@ export function ResellerLayout({
     { to: `${base}/dukungan`, label: 'Dukungan', icon: <LifeBuoy size={17} /> },
     { to: `${base}/langganan`, label: 'Langganan', icon: <Crown size={17} /> },
     { to: `${base}/website`, label: t('nav.builder'), icon: <Globe size={17} /> },
+    { to: `${base}/blog`, label: 'Blog', icon: <Newspaper size={17} /> },
     { to: `${base}/pengaturan`, label: t('nav.settings'), icon: <Settings size={17} /> },
   ]
 

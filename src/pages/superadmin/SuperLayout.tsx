@@ -4,6 +4,7 @@ import {
   CreditCard,
   LayoutDashboard,
   ListChecks,
+  Newspaper,
   Radio,
   Sparkles,
   ScrollText,
@@ -36,6 +37,7 @@ export function SuperLayout({
     { to: '/admin/monitoring', label: t('nav.monitoring'), icon: <Radio size={17} /> },
     { to: '/admin/webhook', label: t('nav.webhooks'), icon: <Webhook size={17} /> },
     { to: '/admin/langganan', label: t('nav.plans'), icon: <Sparkles size={17} /> },
+    { to: '/admin/blog', label: 'Blog', icon: <Newspaper size={17} /> },
     { to: '/admin/audit', label: t('nav.audit'), icon: <ScrollText size={17} /> },
   ]
 
