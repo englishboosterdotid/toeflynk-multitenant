@@ -66,6 +66,14 @@ export function formatMatchingPair(left: string, right: string): string {
   return `${String(left).trim().toUpperCase()}:${String(right).trim().toUpperCase()}`
 }
 
+export interface QuestionExtra {
+  right?: Option[]
+  /** Soal listening: teks yang diucapkan audio (tidak ditampilkan saat siswa menjawab). */
+  transcript?: string
+  /** Soal listening: pertanyaan yang tampil di layar setelah audio diputar. */
+  prompt?: string
+}
+
 export interface ObjectiveQuestion {
   type: string
   stem: string
@@ -73,7 +81,26 @@ export interface ObjectiveQuestion {
   /** Alias dari `optionsJson` untuk payload API yang sudah dipetakan (mis. mode latihan). */
   options?: Option[] | null
   correctJson?: string[] | null
-  extraJson?: { right?: Option[] } | null
+  extraJson?: QuestionExtra | null
+}
+
+/** Teks audio untuk soal listening (dari `extra.transcript`), atau null bila bukan soal listening. */
+export function listeningTranscript(extra?: QuestionExtra | null): string | null {
+  const transcript = String(extra?.transcript ?? '').trim()
+  return transcript.length ? transcript : null
+}
+
+/**
+ * Stem yang ditampilkan ke siswa. Untuk soal listening, stem asli memuat kutipan
+ * audio ("You hear: ...") — yang tampil hanya pertanyaannya saja agar audio tetap
+ * diuji. Soal non-listening mengembalikan stem apa adanya.
+ */
+export function questionPrompt(question: { stem: string; extra?: QuestionExtra | null }): string {
+  const transcript = listeningTranscript(question.extra)
+  if (!transcript) return question.stem
+  const prompt = String(question.extra?.prompt ?? '').trim()
+  if (prompt && !prompt.includes(transcript)) return prompt
+  return 'Listen to the audio and answer the question.'
 }
 
 /** Daftar opsi soal — menerima bentuk DB (`optionsJson`) maupun payload API (`options`). */

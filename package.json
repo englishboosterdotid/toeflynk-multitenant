@@ -19,6 +19,7 @@
     "db:sweep": "bun run server/db/cli.ts sweep",
     "db:reset": "bun run server/db/cli.ts reset --yes",
     "push:keys": "bun run scripts/generate-vapid-keys.ts",
+    "audio:listening": "bun run scripts/generate-listening-audio.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },

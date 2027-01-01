@@ -36,6 +36,15 @@ function mc(stem: string, texts: string[], correctIndex: number, explanation?: s
   return { stem, options: opts(...texts), correct: [KEYS[correctIndex]], explanation }
 }
 
+/** Pisahkan ucapan yang didengar (transcript) dari pertanyaan untuk soal listening. */
+function listeningAudio(stem: string): { transcript: string; prompt: string } | null {
+  const match = stem.match(/"([^"]+)"/)
+  if (!match) return null
+  const at = stem.indexOf(match[0])
+  const prompt = stem.slice(at + match[0].length).trim()
+  return { transcript: match[1].trim(), prompt: prompt || stem }
+}
+
 const MARLINS_FAMILIES: { code: string; skill: SectionKind; name: string }[] = [
   { code: 'marlins.listening', skill: 'listening', name: 'Marlins Part 1 — Listening' },
   { code: 'marlins.grammar', skill: 'grammar', name: 'Marlins Part 2 — Grammar' },
@@ -733,7 +742,7 @@ async function upgradeTemplateSections(templateId: string, sections: TemplateSec
 
 export async function patchMarlins() {
   const now = new Date()
-  const result = { profile: false, families: 0, questions: 0, templates: 0, offering: false }
+  const result = { profile: false, families: 0, questions: 0, questionsUpdated: 0, templates: 0, offering: false }
 
   /* ------------------------- profil penilaian ------------------------- */
   let [profile] = await db.select().from(s.scoringProfiles).where(eq(s.scoringProfiles.examType, 'marlins')).limit(1)
@@ -787,12 +796,20 @@ export async function patchMarlins() {
     if (!familyId) continue
 
     const existingRows = await db
-      .select({ stem: s.questionBank.stem, optionsJson: s.questionBank.optionsJson, correctJson: s.questionBank.correctJson })
+      .select({
+        id: s.questionBank.id,
+        stem: s.questionBank.stem,
+        optionsJson: s.questionBank.optionsJson,
+        correctJson: s.questionBank.correctJson,
+        extraJson: s.questionBank.extraJson,
+      })
       .from(s.questionBank)
       .where(eq(s.questionBank.familyId, familyId))
     const signature = (stem: string, options: Option[] | null | undefined, correct: string[] | null | undefined) =>
       `${stem}::${JSON.stringify(options ?? [])}::${JSON.stringify(correct ?? [])}`
-    const have = new Set(existingRows.map((row) => signature(row.stem, row.optionsJson, row.correctJson)))
+    const existingByKey = new Map(existingRows.map((row) => [signature(row.stem, row.optionsJson, row.correctJson), row]))
+    const have = new Set(existingByKey.keys())
+    const isListening = code === 'marlins.listening'
     const existingGroups = await db
       .select()
       .from(s.questionGroups)
@@ -801,7 +818,24 @@ export async function patchMarlins() {
 
     for (const [index, question] of questions.entries()) {
       const key = signature(question.stem, question.options ?? [], question.correct)
-      if (have.has(key)) continue
+      const audio = isListening ? listeningAudio(question.stem) : null
+      const extra = question.extra ?? (audio ? { transcript: audio.transcript, prompt: audio.prompt } : null)
+      if (have.has(key)) {
+        // Lengkapi transcript/prompt audio untuk soal listening lama tanpa duplikasi.
+        const existing = existingByKey.get(key)
+        if (existing && audio && extra) {
+          const current = (existing.extraJson ?? {}) as Record<string, unknown>
+          const merged = { ...current, ...extra }
+          if (JSON.stringify(current) !== JSON.stringify(merged)) {
+            await db
+              .update(s.questionBank)
+              .set({ extraJson: merged })
+              .where(eq(s.questionBank.id, existing.id))
+            result.questionsUpdated += 1
+          }
+        }
+        continue
+      }
       let groupId: string | null = null
       if (question.groupTitle) {
         if (!groupIds.has(question.groupTitle)) {
@@ -825,7 +859,7 @@ export async function patchMarlins() {
         stem: question.stem,
         optionsJson: question.options ?? [],
         correctJson: question.correct,
-        extraJson: question.extra ?? null,
+        extraJson: extra,
         difficulty: index % 3 === 0 ? 'easy' : index % 3 === 1 ? 'medium' : 'hard',
         explanation: question.explanation ?? null,
         tags: [],

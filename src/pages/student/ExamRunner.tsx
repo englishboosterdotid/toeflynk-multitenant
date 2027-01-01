@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Alert, Button, Modal, Spinner } from '../../components/ui'
 import { ClozeInput, MatchingInput, OrderingInput } from '../../components/QuestionAnswer'
-import { initialOrderingKeys } from '../../../shared/questions'
+import { ListeningPlayer } from '../../components/ListeningPlayer'
+import { initialOrderingKeys, listeningTranscript, questionPrompt } from '../../../shared/questions'
 import { api, ApiError } from '../../lib/api'
 import { getDeviceFingerprint } from '../../lib/device'
 import { duration } from '../../lib/format'
@@ -18,7 +19,7 @@ interface Item {
   type: 'mc' | 'multi' | 'essay' | 'speaking' | 'matching' | 'cloze' | 'ordering'
   stem: string
   options: { key: string; text: string }[]
-  extra?: { right?: { key: string; text: string }[] } | null
+  extra?: { right?: { key: string; text: string }[]; transcript?: string; prompt?: string } | null
   audioUrl: string | null
   imageUrl: string | null
   points: number
@@ -865,23 +866,20 @@ export default function ExamRunner() {
             ) : null}
 
             {current.imageUrl ? <img src={current.imageUrl} alt="" className="mb-4 max-h-72 rounded-lg" /> : null}
-            {current.audioUrl && !currentGroup ? (
-              playedGroups[current.id] ? (
-                <p className="mb-3 text-xs font-semibold text-ink-400">Audio sudah diputar</p>
-              ) : (
-                <audio
-                  controls
-                  autoPlay
-                  controlsList="nodownload noplaybackrate"
-                  className="mb-4 w-full"
-                  src={current.audioUrl}
-                  onEnded={() => setPlayedGroups((p) => ({ ...p, [current.id]: true }))}
-                />
-              )
+            {!currentGroup && (current.audioUrl || listeningTranscript(current.extra)) ? (
+              <ListeningPlayer
+                audioUrl={current.audioUrl}
+                transcript={listeningTranscript(current.extra)}
+                once
+                autoPlay={Boolean(current.audioUrl)}
+                played={Boolean(playedGroups[current.id])}
+                onPlayed={() => setPlayedGroups((p) => ({ ...p, [current.id]: true }))}
+                className="mb-4"
+              />
             ) : null}
 
             {current.type === 'cloze' ? null : (
-              <p className="whitespace-pre-line text-base font-semibold leading-relaxed">{current.stem}</p>
+              <p className="whitespace-pre-line text-base font-semibold leading-relaxed">{questionPrompt(current)}</p>
             )}
 
             {current.type === 'essay' || current.type === 'speaking' ? (

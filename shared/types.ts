@@ -23,6 +23,10 @@ export type QuestionType =
 /** Data tambahan per tipe soal (mis. kolom kanan untuk soal menjodohkan). */
 export interface QuestionExtra {
   right?: Option[]
+  /** Soal listening: teks yang diucapkan audio. */
+  transcript?: string
+  /** Soal listening: pertanyaan di layar setelah audio diputar. */
+  prompt?: string
   [key: string]: unknown
 }
 

@@ -4,9 +4,11 @@ import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Alert, Badge, Button, EmptyState, Spinner } from '../../components/ui'
 import { ClozeInput, MatchingInput, OrderingInput } from '../../components/QuestionAnswer'
+import { ListeningPlayer } from '../../components/ListeningPlayer'
 import { StudentShell } from '../../layouts/StudentShell'
 import { api, ApiError } from '../../lib/api'
-import { answerComplete, initialOrderingKeys, parseMatchingPairs } from '../../../shared/questions'
+import { useI18n } from '../../lib/i18n'
+import { answerComplete, initialOrderingKeys, listeningTranscript, parseMatchingPairs, questionPrompt } from '../../../shared/questions'
 
 const initialSelected = (question?: PracticeQuestion) =>
   question?.type === 'ordering' ? initialOrderingKeys({ optionsJson: question.options }) : []
@@ -34,7 +36,7 @@ interface PracticeQuestion {
   type: 'mc' | 'multi' | 'essay' | 'speaking' | 'matching' | 'cloze' | 'ordering'
   stem: string
   options: { key: string; text: string }[]
-  extra?: { right?: { key: string; text: string }[] } | null
+  extra?: { right?: { key: string; text: string }[]; transcript?: string; prompt?: string } | null
   audioUrl: string | null
   imageUrl: string | null
   difficulty: string
@@ -71,6 +73,7 @@ function correctSummary(question: PracticeQuestion, correctKeys: string[]): stri
 
 export default function PracticePage() {
   const { slug = '' } = useParams()
+  const { t } = useI18n()
   const [activeSet, setActiveSet] = useState<PracticeSet | null>(null)
   const [questions, setQuestions] = useState<PracticeQuestion[]>([])
   const [index, setIndex] = useState(0)
@@ -244,9 +247,15 @@ export default function PracticePage() {
 
           <div className="card p-5">
             {current.imageUrl ? <img src={current.imageUrl} alt="" className="mb-4 max-h-72 rounded-lg" /> : null}
-            {current.audioUrl ? <audio controls src={current.audioUrl} className="mb-4 w-full" /> : null}
+            {current.audioUrl || listeningTranscript(current.extra) ? (
+              <ListeningPlayer
+                audioUrl={current.audioUrl}
+                transcript={listeningTranscript(current.extra)}
+                className="mb-4"
+              />
+            ) : null}
             {current.type === 'cloze' ? null : (
-              <p className="whitespace-pre-line text-base font-semibold leading-relaxed">{current.stem}</p>
+              <p className="whitespace-pre-line text-base font-semibold leading-relaxed">{questionPrompt(current)}</p>
             )}
             {isMulti ? <p className="mt-1 text-[11px] text-ink-400">Pilih lebih dari satu jawaban.</p> : null}
 
@@ -316,6 +325,13 @@ export default function PracticePage() {
                   {result.correct ? 'Jawaban benar!' : `Belum tepat — jawaban benar: ${correctSummary(current, result.correctKeys)}`}
                 </p>
                 {result.explanation ? <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-ink-600">{result.explanation}</p> : null}
+              </div>
+            ) : null}
+
+            {answered && listeningTranscript(current.extra) ? (
+              <div className="mt-4 rounded-xl bg-ink-50 px-4 py-3">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-ink-400">{t('listening.transcript')}</p>
+                <p className="mt-1 text-sm text-ink-700">“{listeningTranscript(current.extra)}”</p>
               </div>
             ) : null}
 

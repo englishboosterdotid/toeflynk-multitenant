@@ -271,6 +271,11 @@ const id = {
     dragHandle: 'Seret untuk memindahkan', orderingHint: 'Gunakan tombol panah untuk menyusun urutan yang benar dari atas ke bawah, atau seret baris untuk memindahkannya.',
     clozeBankNote: 'Pilih kata dari bank kata untuk setiap rumpang bernomor.',
   },
+  listening: {
+    play: 'Putar audio', replay: 'Putar ulang audio', playing: 'Memutar audio…',
+    played: 'Audio sudah diputar (tidak dapat diulang)', hint: 'Dengarkan audio dengan saksama, lalu jawab pertanyaannya.',
+    transcript: 'Teks audio', unsupported: 'Browser ini tidak mendukung pemutaran audio otomatis. Teks audio ditampilkan sebagai gantinya.',
+  },
   footer: { rights: 'Semua hak dilindungi.', powered: 'Ditenagai Toeflynk' },
 }
 
@@ -542,6 +547,11 @@ const en: typeof id = {
     pairFor: 'Match for {key}', gap: 'Gap {n}', moveUp: 'Move up', moveDown: 'Move down',
     dragHandle: 'Drag to reorder', orderingHint: 'Use the arrow buttons to put the items in the correct order from top to bottom, or drag a row to move it.',
     clozeBankNote: 'Choose a word from the word bank for each numbered gap.',
+  },
+  listening: {
+    play: 'Play audio', replay: 'Replay audio', playing: 'Playing audio…',
+    played: 'Audio has been played (cannot be replayed)', hint: 'Listen carefully, then answer the question.',
+    transcript: 'Audio transcript', unsupported: 'This browser does not support automatic audio playback. The transcript is shown instead.',
   },
   footer: { rights: 'All rights reserved.', powered: 'Powered by Toeflynk' },
 }

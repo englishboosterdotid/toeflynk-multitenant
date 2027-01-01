@@ -3,9 +3,10 @@ import { Check, ChevronLeft, ChevronRight, Lightbulb, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Badge, Button, Spinner, Tabs } from '../../components/ui'
+import { ListeningPlayer } from '../../components/ListeningPlayer'
 import { api } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
-import { parseClozeStem, parseMatchingPairs } from '../../../shared/questions'
+import { listeningTranscript, parseClozeStem, parseMatchingPairs, questionPrompt } from '../../../shared/questions'
 
 interface ReviewItem {
   id: string
@@ -19,7 +20,7 @@ interface ReviewItem {
   audioUrl: string | null
   imageUrl: string | null
   options: { key: string; text: string }[]
-  extra?: { right?: { key: string; text: string }[] } | null
+  extra?: { right?: { key: string; text: string }[]; transcript?: string; prompt?: string } | null
   selected: string[]
   blanks?: string[] | null
   correct: string[]
@@ -150,12 +151,25 @@ export default function ReviewPage() {
                 )}
               </div>
 
-              {current.audioUrl ? <audio controls src={current.audioUrl} className="mt-4 w-full" /> : null}
+              {current.audioUrl || listeningTranscript(current.extra) ? (
+                <ListeningPlayer
+                  audioUrl={current.audioUrl}
+                  transcript={listeningTranscript(current.extra)}
+                  className="mt-4"
+                />
+              ) : null}
               {current.imageUrl ? <img src={current.imageUrl} alt="" className="mt-4 max-h-64 rounded-xl border border-ink-200 object-contain" /> : null}
 
               {current.type === 'cloze' ? null : (
-                <p className="mt-4 whitespace-pre-line text-sm font-medium text-ink-900">{current.stem}</p>
+                <p className="mt-4 whitespace-pre-line text-sm font-medium text-ink-900">{questionPrompt(current)}</p>
               )}
+
+              {listeningTranscript(current.extra) ? (
+                <div className="mt-3 rounded-xl bg-ink-50 px-4 py-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-ink-400">{t('listening.transcript')}</p>
+                  <p className="mt-1 text-sm text-ink-700">“{listeningTranscript(current.extra)}”</p>
+                </div>
+              ) : null}
 
               {current.type === 'matching' ? (
                 <MatchingReview item={current} />

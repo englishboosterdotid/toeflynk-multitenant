@@ -64,14 +64,14 @@ async function main() {
       const marlins = await patchMarlins()
       console.log(`✓ score_bands diselaraskan: ${result.updated} diperbarui, ${result.inserted} ditambahkan`)
       console.log(
-        `✓ data Marlins: profil ${marlins.profile ? 'dibuat' : 'ada'}, ${marlins.families} family baru, ${marlins.questions} soal baru, ${marlins.templates} template baru, offering ${marlins.offering ? 'dibuat' : 'ada'}`,
+        `✓ data Marlins: profil ${marlins.profile ? 'dibuat' : 'ada'}, ${marlins.families} family baru, ${marlins.questions} soal baru, ${marlins.questionsUpdated} soal diperbarui, ${marlins.templates} template baru, offering ${marlins.offering ? 'dibuat' : 'ada'}`,
       )
       break
     }
     case 'marlins': {
       const result = await patchMarlins()
       console.log(
-        `✓ data Marlins siap: profil ${result.profile ? 'dibuat' : 'ada'}, ${result.families} family baru, ${result.questions} soal baru, ${result.templates} template baru, offering ${result.offering ? 'dibuat' : 'ada'}`,
+        `✓ data Marlins siap: profil ${result.profile ? 'dibuat' : 'ada'}, ${result.families} family baru, ${result.questions} soal baru, ${result.questionsUpdated} soal diperbarui, ${result.templates} template baru, offering ${result.offering ? 'dibuat' : 'ada'}`,
       )
       break
     }

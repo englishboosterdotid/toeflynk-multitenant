@@ -339,6 +339,26 @@ Uji restore secara berkala di database terpisah (bukan produksi): `./scripts/res
 - **Backup** wajib sebelum migrasi besar; migrasi berjalan otomatis saat boot dan tidak di-rollback otomatis.
 - **Email/WhatsApp**: isi `RESEND_API_KEY` dan (opsional) `WHATSAPP_GATEWAY_URL`/`WHATSAPP_GATEWAY_TOKEN` di produksi; tanpa itu pengiriman hanya masuk log dan `/api/health` melaporkan `mail: "console"` / `whatsapp: "console"`.
 
+## Audio soal listening (Marlins)
+
+Soal listening Marlins menyimpan teks yang diucapkan di `question_bank.extra_json` (`transcript` dan `prompt`); data ini diisi otomatis oleh `bun run db:marlins` dan aman dijalankan berulang. Saat peserta menjawab (ujian maupun latihan) hanya `prompt` yang tampil di layar — transcript tidak ditampilkan agar kemampuan menyimak tetap teruji. Transcript muncul setelah jawaban diperiksa di mode latihan dan selalu tersedia di halaman review.
+
+Ada dua cara memutar audio:
+
+1. **Berkas audio (disarankan untuk produksi).** Jalankan `bun run audio:listening` untuk membuat MP3 dari setiap transcript lewat endpoint text-to-speech yang kompatibel OpenAI, mengunggahnya ke R2 (bila `R2_*` terisi) atau folder uploads lokal, lalu mengisi `audio_url`:
+
+```bash
+TTS_API_URL=https://api.openai.com/v1/audio/speech \
+TTS_API_KEY=sk-... \
+TTS_MODEL=gpt-4o-mini-tts \
+TTS_VOICE=alloy \
+bun run audio:listening            # tambah --force untuk membuat ulang audio yang sudah ada
+```
+
+   Jalankan ulang setelah menambah soal listening baru; soal yang sudah punya `audio_url` dilewati. Di mode ujian audio hanya bisa diputar satu kali (`controlsList="nodownload noplaybackrate"`).
+
+2. **Text-to-speech browser (fallback otomatis).** Bila `audio_url` kosong, tombol "Putar audio" membacakan transcript memakai `speechSynthesis` browser. Tanpa layanan eksternal dan tanpa biaya, tetapi kualitas suara bergantung pada browser/OS peserta; bila browser tidak mendukung, transcript ditampilkan sebagai gantinya.
+
 ## Domain kustom tenant (Cloudflare for SaaS) — belum aktif
 
 Saat ini setiap tenant dilayani di path `/<slug>` pada domain utama. Domain kustom per tenant (mis. `ujian.lpkcerdas.id`) membutuhkan integrasi eksternal **Cloudflare for SaaS** dan belum diaktifkan di aplikasi (belum ada kolom domain di database maupun resolusi host di middleware).

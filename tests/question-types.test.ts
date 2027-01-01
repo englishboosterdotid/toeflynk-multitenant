@@ -5,9 +5,11 @@ import {
   formatMatchingPair,
   gradeObjective,
   initialOrderingKeys,
+  listeningTranscript,
   normalizeBlankText,
   parseClozeStem,
   parseMatchingPairs,
+  questionPrompt,
 } from '../shared/questions'
 
 describe('cloze: parser rumpang', () => {
@@ -176,5 +178,35 @@ describe('answerComplete', () => {
     expect(answerComplete('ordering', ordering, { selected: ['B', 'A'] })).toBe(true)
     expect(initialOrderingKeys(ordering)).toEqual(['A', 'B'])
     expect(gradeObjective('cloze', { ...clozeBank, correctJson: ['A', 'A'] }, { selected: ['A', 'A'] })).toBe(true)
+  })
+})
+
+describe('listening: transcript & prompt', () => {
+  test('mengambil transcript dari extra dan menyembunyikan kutipan dari stem', () => {
+    const question = {
+      type: 'mc',
+      stem: 'You hear: "Stand by the mooring winch." What should you do?',
+      extra: { transcript: 'Stand by the mooring winch.', prompt: 'What should you do?' },
+    }
+    expect(listeningTranscript(question.extra)).toBe('Stand by the mooring winch.')
+    expect(questionPrompt(question)).toBe('What should you do?')
+  })
+
+  test('soal non-listening memakai stem apa adanya', () => {
+    const question = { type: 'mc', stem: 'The ship ___ at noon.', extra: { right: [] } }
+    expect(listeningTranscript(question.extra)).toBeNull()
+    expect(questionPrompt(question)).toBe('The ship ___ at noon.')
+  })
+
+  test('prompt yang memuat transcript atau kosong diganti petunjuk umum', () => {
+    const leaked = {
+      stem: 'You hear: "All hands on deck." All hands on deck.',
+      extra: { transcript: 'All hands on deck.', prompt: 'All hands on deck.' },
+    }
+    expect(questionPrompt(leaked)).toBe('Listen to the audio and answer the question.')
+    expect(questionPrompt({ stem: 'You hear: "X".', extra: { transcript: 'X', prompt: '  ' } })).toBe(
+      'Listen to the audio and answer the question.',
+    )
+    expect(listeningTranscript({ transcript: '   ' })).toBeNull()
   })
 })
